@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
-import { Gift, Award, Clock, CheckCircle2, Trophy, ShieldCheck, Layers, Heart, Sparkles } from 'lucide-react';
-import type { AuthUser } from '../../../services/api';
+import { useState, useEffect, useMemo } from 'react';
+import { Gift, Award, Clock, CheckCircle2, Trophy, ShieldCheck, Layers, Heart, Sparkles, Calendar, Loader2 } from 'lucide-react';
+import { turnosApi, type AuthUser, type TurnoDto } from '../../../services/api';
 import {
   lealtadService,
   type TarjetaClienteLocal,
@@ -12,12 +12,13 @@ import {
 
 interface TarjetaLealtadProps {
   currentUser?: AuthUser | null;
+  onNavigate?: (section: string) => void;
 }
 
-export function TarjetaLealtad({ currentUser }: TarjetaLealtadProps) {
-  const clienteNombre = currentUser ? `${currentUser.nombre} ${currentUser.apellido || ''}`.trim() : 'Cliente Estética';
+export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps) {
+  const clienteNombre = currentUser ? `${currentUser.nombre} ${currentUser.apellido || ''}`.trim() : 'Invitado';
   const clienteId = currentUser?.usuarioId || (currentUser?.email ? currentUser.email.toLowerCase().trim() : 'guest');
-  const clienteCodigo = currentUser?.usuarioId ? `#CLI-${String(currentUser.usuarioId).padStart(3, '0')}-VIP` : '#CLI-VIP';
+  const clienteCodigo = currentUser?.usuarioId ? `#CLI-${String(currentUser.usuarioId).padStart(3, '0')}-VIP` : '#INVITADO';
 
   const [tarjetaCliente, setTarjetaCliente] = useState<TarjetaClienteLocal>(() =>
     lealtadService.getTarjetaCliente(clienteId, clienteNombre)
@@ -25,13 +26,54 @@ export function TarjetaLealtad({ currentUser }: TarjetaLealtadProps) {
   const [tiposTarjetas, setTiposTarjetas] = useState<TipoTarjetaMembresia[]>(() =>
     lealtadService.getTiposTarjetas().filter(t => t.activa)
   );
+  const [turnosUsuario, setTurnosUsuario] = useState<TurnoDto[]>([]);
+  const [cargandoTurnos, setCargandoTurnos] = useState<boolean>(Boolean(currentUser));
   const [nuevaEstampitaCelebracion, setNuevaEstampitaCelebracion] = useState(false);
   const [mensajeCelebracion, setMensajeCelebracion] = useState<string | null>(null);
 
+  // Cargar los turnos reales del usuario autenticado para determinar sus tarjetas activas por servicio
   useEffect(() => {
+    let mounted = true;
     const actual = lealtadService.getTarjetaCliente(clienteId, clienteNombre);
     setTarjetaCliente(actual);
-  }, [clienteId, clienteNombre]);
+
+    if (!currentUser) {
+      setTurnosUsuario([]);
+      setCargandoTurnos(false);
+      return;
+    }
+
+    setCargandoTurnos(true);
+    setTurnosUsuario([]);
+
+    const cargarTurnos = async () => {
+      try {
+        const misTurnos = await turnosApi.getMisTurnos();
+        if (mounted) {
+          setTurnosUsuario(Array.isArray(misTurnos) ? misTurnos : []);
+        }
+      } catch {
+        try {
+          if (currentUser.usuarioId) {
+            const porUsuario = await turnosApi.getPorUsuario(currentUser.usuarioId);
+            if (mounted) {
+              setTurnosUsuario(Array.isArray(porUsuario) ? porUsuario : []);
+            }
+          }
+        } catch {
+          if (mounted) setTurnosUsuario([]);
+        }
+      } finally {
+        if (mounted) setCargandoTurnos(false);
+      }
+    };
+
+    void cargarTurnos();
+
+    return () => {
+      mounted = false;
+    };
+  }, [currentUser?.usuarioId, clienteId, clienteNombre]);
 
   useEffect(() => {
     const handler = (e: any) => {
@@ -57,7 +99,7 @@ export function TarjetaLealtad({ currentUser }: TarjetaLealtadProps) {
       window.removeEventListener(EVENTO_ESTAMPITA_ACREDITADA, handler);
       window.removeEventListener(EVENTO_TIPOS_TARJETAS_ACTUALIZADOS, handleTipos);
     };
-  }, [currentUser, clienteNombre]);
+  }, [currentUser?.usuarioId, clienteId, clienteNombre]);
 
   // Estilos de borde fino de color y detalles según la especialidad
   const getCardStyle = (tema: ColorTemaTarjeta) => {
@@ -128,22 +170,73 @@ export function TarjetaLealtad({ currentUser }: TarjetaLealtadProps) {
     }
   };
 
-  // Historial de canjes
-  const historialRecompensas = [
-    { fecha: '2026-04-15', servicio: 'Esmaltado Semipermanente Gratis', tarjeta: 'Membresía Uñas', canjeado: true },
-    { fecha: '2026-03-20', servicio: 'Limpieza Facial Profunda (30% OFF)', tarjeta: 'Membresía Facial', canjeado: true },
-    { fecha: '2026-05-10', servicio: 'Sesión Masaje Descontracturante Bonificado', tarjeta: 'Membresía Spa', canjeado: false }
-  ];
+  // Calcular SOLO las tarjetas correspondientes a servicios en los que este usuario realmente tuvo o tiene turnos
+  const tarjetasActivas = useMemo(() => {
+    if (!currentUser) return [];
+    return lealtadService.calcularTarjetasActivasDesdeTurnos(turnosUsuario, tiposTarjetas, tarjetaCliente);
+  }, [currentUser, turnosUsuario, tiposTarjetas, tarjetaCliente]);
 
-  const totalEstampillas = tiposTarjetas.reduce((acc, tipo) => {
-    const progreso = tarjetaCliente.progresosPorTipo?.[tipo.id]?.estampitasActuales;
-    if (progreso !== undefined) return acc + progreso;
-    if (tipo.id === 'card-unas') return acc + 4;
-    if (tipo.id === 'card-facial') return acc + (tarjetaCliente.estampitasActuales || 6);
-    return acc + 1;
-  }, 0);
+  // Historial real de movimientos / premios del cliente (sin datos ficticios compartidos)
+  const historialReal = useMemo(() => {
+    if (!currentUser) return [];
 
-  const recompensasCanjeadas = historialRecompensas.filter(r => r.canjeado).length;
+    const items: { fecha: string; servicio: string; tarjeta: string; completado: boolean }[] = [];
+
+    // 1. Movimientos acreditados por QR o mostrador
+    if (tarjetaCliente.historial && tarjetaCliente.historial.length > 0) {
+      for (const h of tarjetaCliente.historial) {
+        items.push({
+          fecha: h.fecha,
+          servicio: h.servicio,
+          tarjeta: h.tarjetaNombre || 'Membresía Nàvin',
+          completado: true,
+        });
+      }
+    }
+
+    // 2. Turnos completados del usuario que aún no figuran en el historial local
+    for (const t of turnosUsuario) {
+      const esCompletado =
+        t.estado === 3 || String(t.estado).toLowerCase().trim() === 'completado';
+      if (!esCompletado) continue;
+
+      const fechaStr = t.fechaHoraInicio
+        ? new Date(t.fechaHoraInicio).toLocaleDateString('es-AR')
+        : '';
+      const nombresServicios = (t.servicios || []).map(s => s.nombre).join(', ') || 'Tratamiento en cabina';
+      const primerServicio = t.servicios?.[0]?.nombre || nombresServicios;
+      const tipo = lealtadService.determinarTipoTarjetaParaServicio(primerServicio);
+
+      const yaExiste = items.some(
+        i => i.servicio.toLowerCase() === nombresServicios.toLowerCase() && i.fecha === fechaStr
+      );
+      if (!yaExiste) {
+        items.push({
+          fecha: fechaStr,
+          servicio: nombresServicios,
+          tarjeta: tipo.nombre,
+          completado: true,
+        });
+      }
+    }
+
+    // 3. Premios desbloqueados por completar una tarjeta
+    for (const card of tarjetasActivas) {
+      if (card.estampitasActuales >= card.tipo.estampitasRequeridas) {
+        items.unshift({
+          fecha: card.ultimaVisita ? new Date(card.ultimaVisita).toLocaleDateString('es-AR') : 'Disponible hoy',
+          servicio: card.tipo.recompensaTitulo,
+          tarjeta: card.tipo.nombre,
+          completado: false,
+        });
+      }
+    }
+
+    return items;
+  }, [currentUser, tarjetaCliente.historial, turnosUsuario, tarjetasActivas]);
+
+  const totalEstampillas = tarjetasActivas.reduce((acc, item) => acc + item.estampitasActuales, 0);
+  const recompensasDesbloqueadas = tarjetasActivas.reduce((acc, item) => acc + item.totalCanjeadas, 0);
 
   // Renderizador de Estampitas de CORAZÓN que se vuelven ROJAS al obtenerlas
   const renderEstampillas = (actual: number, total: number) => {
@@ -243,7 +336,7 @@ export function TarjetaLealtad({ currentUser }: TarjetaLealtadProps) {
             </div>
             <div>
               <p className="text-3xl sm:text-4xl font-extrabold text-[#2A2825] leading-none">
-                {tiposTarjetas.length}
+                {tarjetasActivas.length}
               </p>
               <p className="text-xs uppercase tracking-wider text-[#8A7F74] font-semibold mt-1.5">
                 Membresías Activas
@@ -258,7 +351,7 @@ export function TarjetaLealtad({ currentUser }: TarjetaLealtadProps) {
             </div>
             <div>
               <p className="text-3xl sm:text-4xl font-extrabold text-[#2A2825] leading-none">
-                {recompensasCanjeadas}
+                {recompensasDesbloqueadas}
               </p>
               <p className="text-xs uppercase tracking-wider text-[#8A7F74] font-semibold mt-1.5">
                 Premios Desbloqueados
@@ -275,7 +368,7 @@ export function TarjetaLealtad({ currentUser }: TarjetaLealtadProps) {
                 Tus Tarjetas en Curso por Especialidad
               </h2>
               <p className="text-xs text-[#8A7F74]">
-                Cada tarjeta suma corazones según el tratamiento realizado hasta alcanzar la recompensa
+                Solo se activan las tarjetas de los servicios en los que reservaste o realizaste turnos
               </p>
             </div>
             <span className="text-xs text-[#7A3B3B] font-bold bg-[#FAF8F5] px-3 py-1.5 rounded-full border border-[#EDE8E1] self-start sm:self-auto">
@@ -283,168 +376,217 @@ export function TarjetaLealtad({ currentUser }: TarjetaLealtadProps) {
             </span>
           </div>
 
-          <div className="space-y-6">
-            {tiposTarjetas.map((tarjeta) => {
-              const estilo = getCardStyle(tarjeta.colorTema);
-
-              // Obtener progreso específico de esta tarjeta para el cliente
-              const progresoLocal = tarjetaCliente.progresosPorTipo?.[tarjeta.id];
-              const estampitas = progresoLocal
-                ? progresoLocal.estampitasActuales
-                : tarjeta.id === 'card-unas'
-                ? 4 // 4 de 5 para Carla
-                : tarjeta.id === 'card-facial'
-                ? Math.min(tarjeta.estampitasRequeridas, tarjetaCliente.estampitasActuales || 6)
-                : tarjeta.id === 'card-masajes'
-                ? 2
-                : 3;
-
-              const porcentaje = Math.min(100, Math.round((estampitas / tarjeta.estampitasRequeridas) * 100));
-              const isComplete = estampitas >= tarjeta.estampitasRequeridas;
-              const faltan = Math.max(0, tarjeta.estampitasRequeridas - estampitas);
-
-              return (
-                <div
-                  key={tarjeta.id}
-                  className={`bg-white text-[#2A2825] rounded-3xl p-6 sm:p-8 shadow-xs hover:shadow-md transition-all duration-300 border ${estilo.borderStyle} relative overflow-hidden`}
+          {cargandoTurnos ? (
+            <div className="bg-white rounded-3xl border border-[#EDE8E1] p-12 text-center shadow-xs">
+              <Loader2 className="w-8 h-8 text-[#7A3B3B] animate-spin mx-auto mb-3" />
+              <p className="text-sm font-medium text-[#5A524A]">Cargando tus tarjetas y turnos registrados...</p>
+            </div>
+          ) : !currentUser ? (
+            <div className="bg-white rounded-3xl border border-[#EDE8E1] p-10 text-center shadow-xs space-y-4">
+              <div className="w-16 h-16 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center mx-auto">
+                <Heart className="w-8 h-8 text-[#7A3B3B]" />
+              </div>
+              <div className="max-w-md mx-auto space-y-1.5">
+                <h3 className="text-lg font-bold text-[#2A2825]">Iniciá sesión para ver tus tarjetas</h3>
+                <p className="text-sm text-[#8A7F74]">
+                  Tus tarjetas de fidelidad se activan automáticamente según los turnos y servicios realizados con tu cuenta.
+                </p>
+              </div>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('auth')}
+                  className="px-6 py-2.5 rounded-xl bg-[#7A3B3B] hover:bg-[#5E2C2C] text-white text-sm font-semibold transition-colors cursor-pointer"
                 >
-                  {/* Detalle visual superior de la tarjeta */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                    <div className="flex items-center gap-4">
-                      <div className={`w-14 h-14 rounded-2xl ${estilo.lightBg} border ${estilo.borderStyle} flex items-center justify-center shadow-2xs`}>
-                        {tarjeta.categoria === 'Masajes' ? (
-                          <Layers className="w-6 h-6 text-[#4A8068]" />
-                        ) : tarjeta.categoria === 'Facial' ? (
-                          <Award className="w-6 h-6 text-[#7A3B3B]" />
-                        ) : tarjeta.categoria === 'Todas' ? (
-                          <ShieldCheck className="w-6 h-6 text-[#4A423A]" />
-                        ) : (
-                          <Sparkles className="w-6 h-6 text-[#A04355]" />
-                        )}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${estilo.badgeColor}`}>
-                            {tarjeta.categoria}
-                          </span>
+                  Iniciar Sesión / Registrarse
+                </button>
+              )}
+            </div>
+          ) : tarjetasActivas.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-[#EDE8E1] p-10 text-center shadow-xs space-y-4">
+              <div className="w-16 h-16 rounded-full bg-[#FAF8F5] border border-[#EDE8E1] flex items-center justify-center mx-auto">
+                <Calendar className="w-8 h-8 text-[#7A3B3B]" />
+              </div>
+              <div className="max-w-md mx-auto space-y-1.5">
+                <h3 className="text-lg font-bold text-[#2A2825]">Todavía no tenés tarjetas activas</h3>
+                <p className="text-sm text-[#8A7F74]">
+                  Cada tarjeta se desbloquea automáticamente al reservar o completar un turno en esa especialidad. ¡Agendá tu primer tratamiento para comenzar a sumar corazones!
+                </p>
+              </div>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('reservar')}
+                  className="px-6 py-2.5 rounded-xl bg-[#7A3B3B] hover:bg-[#5E2C2C] text-white text-sm font-semibold transition-colors inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Calendar className="w-4 h-4" />
+                  <span>Reservar mi primer turno</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {tarjetasActivas.map(({ tipo: tarjeta, estampitasActuales: estampitas, turnosProgramados, serviciosUsados }) => {
+                const estilo = getCardStyle(tarjeta.colorTema);
+                const porcentaje = Math.min(100, Math.round((estampitas / tarjeta.estampitasRequeridas) * 100));
+                const isComplete = estampitas >= tarjeta.estampitasRequeridas;
+                const faltan = Math.max(0, tarjeta.estampitasRequeridas - estampitas);
+
+                return (
+                  <div
+                    key={tarjeta.id}
+                    className={`bg-white text-[#2A2825] rounded-3xl p-6 sm:p-8 shadow-xs hover:shadow-md transition-all duration-300 border ${estilo.borderStyle} relative overflow-hidden`}
+                  >
+                    {/* Detalle visual superior de la tarjeta */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                      <div className="flex items-center gap-4">
+                        <div className={`w-14 h-14 rounded-2xl ${estilo.lightBg} border ${estilo.borderStyle} flex items-center justify-center shadow-2xs shrink-0`}>
+                          {tarjeta.categoria === 'Masajes' ? (
+                            <Layers className="w-6 h-6 text-[#4A8068]" />
+                          ) : tarjeta.categoria === 'Facial' ? (
+                            <Award className="w-6 h-6 text-[#7A3B3B]" />
+                          ) : tarjeta.categoria === 'Todas' ? (
+                            <ShieldCheck className="w-6 h-6 text-[#4A423A]" />
+                          ) : (
+                            <Sparkles className="w-6 h-6 text-[#A04355]" />
+                          )}
                         </div>
-                        <h3 className="text-xl sm:text-2xl font-bold text-[#2A2825] tracking-wide">
-                          {tarjeta.nombre}
-                        </h3>
-                        <p className="text-xs text-[#8A7F74] mt-0.5">
-                          {estampitas} de {tarjeta.estampitasRequeridas} corazones acumulados
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2 mb-1">
+                            <span className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${estilo.badgeColor}`}>
+                              {tarjeta.categoria}
+                            </span>
+                            {turnosProgramados > 0 && (
+                              <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                {turnosProgramados} turno{turnosProgramados === 1 ? '' : 's'} próximo{turnosProgramados === 1 ? '' : 's'}
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="text-xl sm:text-2xl font-bold text-[#2A2825] tracking-wide">
+                            {tarjeta.nombre}
+                          </h3>
+                          <p className="text-xs text-[#8A7F74] mt-0.5">
+                            {estampitas} de {tarjeta.estampitasRequeridas} corazones acumulados
+                            {serviciosUsados.length > 0 && ` · ${serviciosUsados.join(', ')}`}
+                          </p>
+                        </div>
+                      </div>
+
+                      {isComplete ? (
+                        <div className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-4 py-2 rounded-full font-bold text-xs flex items-center gap-1.5 shadow-2xs self-start sm:self-auto">
+                          <Gift className="w-4 h-4 text-emerald-600" />
+                          <span>¡Tarjeta Completa! Lista para Canjear</span>
+                        </div>
+                      ) : (
+                        <div className="bg-[#FAF8F5] px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#5A524A] border border-[#EDE8E1] self-start sm:self-auto">
+                          Faltan {faltan} corazón{faltan === 1 ? '' : 'es'} para el premio
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Barra de progreso */}
+                    <div className="mb-6 bg-[#FAF8F5] p-4 rounded-2xl border border-[#EDE8E1]">
+                      <div className="w-full bg-[#EDE8E1] rounded-full h-2.5 overflow-hidden">
+                        <div
+                          className={`${estilo.progressBg} h-full rounded-full transition-all duration-700 shadow-xs`}
+                          style={{ width: `${porcentaje}%` }}
+                        />
+                      </div>
+                      <div className="flex justify-between items-center text-xs text-[#5A524A] mt-2.5">
+                        <span>Progreso: <strong>{porcentaje}%</strong></span>
+                        <span className={estilo.accentText}>
+                          {isComplete
+                            ? '¡Meta alcanzada!'
+                            : `${estampitas}/${tarjeta.estampitasRequeridas} visitas completadas en ${tarjeta.categoria}`}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Grilla de estampillas: CORAZONES QUE SE PONEN ROJOS */}
+                    <div className="mb-6">
+                      <p className="text-xs font-bold uppercase tracking-wider text-[#8A7F74] mb-3">
+                        Estampillas acumuladas ({tarjeta.estampitasRequeridas} corazones requeridos):
+                      </p>
+                      {renderEstampillas(estampitas, tarjeta.estampitasRequeridas)}
+                    </div>
+
+                    {/* Bloque Recompensa */}
+                    <div className="pt-5 border-t border-[#EDE8E1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8A7F74]">
+                          Premio al completar {tarjeta.estampitasRequeridas} corazones:
+                        </p>
+                        <p className={`text-base sm:text-lg font-bold ${estilo.accentText}`}>
+                          {tarjeta.recompensaTitulo}
                         </p>
                       </div>
-                    </div>
 
-                    {isComplete ? (
-                      <div className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-4 py-2 rounded-full font-bold text-xs flex items-center gap-1.5 shadow-2xs self-start sm:self-auto">
-                        <Gift className="w-4 h-4 text-emerald-600" />
-                        <span>¡Tarjeta Completa! Lista para Canjear</span>
+                      <div className="text-right">
+                        <span className="text-[10px] text-[#8A7F74] block font-mono">
+                          {clienteCodigo}
+                        </span>
                       </div>
-                    ) : (
-                      <div className="bg-[#FAF8F5] px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#5A524A] border border-[#EDE8E1] self-start sm:self-auto">
-                        Faltan {faltan} corazón{faltan === 1 ? '' : 'es'} para el premio
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Barra de progreso */}
-                  <div className="mb-6 bg-[#FAF8F5] p-4 rounded-2xl border border-[#EDE8E1]">
-                    <div className="w-full bg-[#EDE8E1] rounded-full h-2.5 overflow-hidden">
-                      <div
-                        className={`${estilo.progressBg} h-full rounded-full transition-all duration-700 shadow-xs`}
-                        style={{ width: `${porcentaje}%` }}
-                      />
-                    </div>
-                    <div className="flex justify-between items-center text-xs text-[#5A524A] mt-2.5">
-                      <span>Progreso: <strong>{porcentaje}%</strong></span>
-                      <span className={estilo.accentText}>
-                        {isComplete
-                          ? '¡Meta alcanzada!'
-                          : `${estampitas}/${tarjeta.estampitasRequeridas} visitas en ${tarjeta.categoria}`}
-                      </span>
                     </div>
                   </div>
-
-                  {/* Grilla de estampillas: CORAZONES QUE SE PONEN ROJOS */}
-                  <div className="mb-6">
-                    <p className="text-xs font-bold uppercase tracking-wider text-[#8A7F74] mb-3">
-                      Estampillas acumuladas ({tarjeta.estampitasRequeridas} corazones requeridos):
-                    </p>
-                    {renderEstampillas(estampitas, tarjeta.estampitasRequeridas)}
-                  </div>
-
-                  {/* Bloque Recompensa */}
-                  <div className="pt-5 border-t border-[#EDE8E1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8A7F74]">
-                        Premio al completar {tarjeta.estampitasRequeridas} corazones:
-                      </p>
-                      <p className={`text-base sm:text-lg font-bold ${estilo.accentText}`}>
-                        {tarjeta.recompensaTitulo}
-                      </p>
-                    </div>
-
-                    <div className="text-right">
-                      <span className="text-[10px] text-[#8A7F74] block font-mono">
-                        {clienteCodigo}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Historial de Recompensas */}
+        {/* Historial de Movimientos y Recompensas */}
         <div className="bg-white rounded-3xl border border-[#EDE8E1] p-6 sm:p-8 shadow-xs space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-[#EDE8E1]">
             <h2 className="text-xl font-bold text-[#2A2825]">
-              Historial de Recompensas
+              Historial de Corazones y Recompensas
             </h2>
             <span className="text-xs text-[#8A7F74]">
-              {historialRecompensas.length} registros
+              {historialReal.length} registro{historialReal.length === 1 ? '' : 's'}
             </span>
           </div>
 
-          <div className="divide-y divide-[#EDE8E1]">
-            {historialRecompensas.map((item, idx) => (
-              <div
-                key={idx}
-                className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FAF8F5] px-2 rounded-xl transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-                    <Trophy className="w-5 h-5" />
+          {historialReal.length === 0 ? (
+            <p className="text-sm text-[#8A7F74] py-4 text-center">
+              Aún no tenés movimientos ni recompensas registradas en tu cuenta.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#EDE8E1]">
+              {historialReal.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FAF8F5] px-2 rounded-xl transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+                      <Trophy className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-[#2A2825]">
+                        {item.servicio}
+                      </h3>
+                      <p className="text-xs text-[#8A7F74]">
+                        {item.tarjeta}{item.fecha ? ` • ${item.fecha}` : ''}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-[#2A2825]">
-                      {item.servicio}
-                    </h3>
-                    <p className="text-xs text-[#8A7F74]">
-                      {item.tarjeta} • {item.fecha}
-                    </p>
-                  </div>
-                </div>
 
-                <div>
-                  {item.canjeado ? (
-                    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Canjeado en Cita
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                      <Clock className="w-3.5 h-3.5" />
-                      Disponible para Canjear
-                    </span>
-                  )}
+                  <div>
+                    {item.completado ? (
+                      <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Corazón Acreditado
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                        <Clock className="w-3.5 h-3.5" />
+                        Premio Disponible
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

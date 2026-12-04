@@ -20,7 +20,7 @@ import {
   ShoppingBag,
   LogOut,
 } from 'lucide-react';
-import type { AuthUser } from '../../../services/api';
+import { turnosApi, type AuthUser } from '../../../services/api';
 import {
   clientePerfilService,
   type PerfilClienteCompleto,
@@ -53,16 +53,51 @@ export function PerfilCliente({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Obtener estadísticas de fidelidad del cliente
-  const tarjetaCliente = lealtadService.getTarjetaCliente(
-    perfil.usuarioId,
-    `${perfil.nombre} ${perfil.apellido}`.trim()
-  );
+  // Obtener estadísticas reales de fidelidad del cliente según sus turnos
+  const [totalCorazones, setTotalCorazones] = useState<number>(() => {
+    const tarjeta = lealtadService.getTarjetaCliente(
+      perfil.usuarioId,
+      `${perfil.nombre} ${perfil.apellido}`.trim()
+    );
+    return Object.values(tarjeta.progresosPorTipo || {}).reduce(
+      (acc, p) => acc + (p.estampitasActuales || 0),
+      0
+    );
+  });
 
-  const totalCorazones = Object.values(tarjetaCliente.progresosPorTipo || {}).reduce(
-    (acc, p) => acc + (p.estampitasActuales || 0),
-    0
-  ) || (tarjetaCliente.estampitasActuales || 6);
+  useEffect(() => {
+    let mounted = true;
+    if (!currentUser) {
+      setTotalCorazones(0);
+      return;
+    }
+
+    const tarjetaLocal = lealtadService.getTarjetaCliente(
+      currentUser.usuarioId,
+      `${currentUser.nombre} ${currentUser.apellido || ''}`.trim()
+    );
+    const tiposActivos = lealtadService.getTiposTarjetas().filter(t => t.activa);
+
+    turnosApi.getMisTurnos()
+      .then(turnos => {
+        if (!mounted) return;
+        const activas = lealtadService.calcularTarjetasActivasDesdeTurnos(turnos, tiposActivos, tarjetaLocal);
+        const total = activas.reduce((acc, item) => acc + item.estampitasActuales, 0);
+        setTotalCorazones(total);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        const localTotal = Object.values(tarjetaLocal.progresosPorTipo || {}).reduce(
+          (acc, p) => acc + (p.estampitasActuales || 0),
+          0
+        );
+        setTotalCorazones(localTotal);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [currentUser?.usuarioId, currentUser?.nombre, currentUser?.apellido]);
 
   // Sincronizar si cambia currentUser
   useEffect(() => {

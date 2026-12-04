@@ -138,79 +138,8 @@ export const TIPOS_TARJETAS_PREDETERMINADOS: TipoTarjetaMembresia[] = [
   },
 ];
 
-// Tarjetas iniciales de prueba con progreso por especialidad
-const TARJETAS_INICIALES: Record<number, TarjetaClienteLocal> = {
-  101: {
-    clienteId: 101,
-    clienteNombre: 'Carla Gómez',
-    estampitasActuales: 7,
-    estampitasRequeridas: 10,
-    totalCanjeadas: 2,
-    ultimaActualizacion: '2026-11-02 11:30',
-    progresosPorTipo: {
-      'card-unas': { tipoId: 'card-unas', estampitasActuales: 4, totalCanjeadas: 1 }, // 4/5 para esmaltado gratis!
-      'card-facial': { tipoId: 'card-facial', estampitasActuales: 6, totalCanjeadas: 1 }, // 6/8
-      'card-masajes': { tipoId: 'card-masajes', estampitasActuales: 2, totalCanjeadas: 0 }, // 2/6
-      'card-vip': { tipoId: 'card-vip', estampitasActuales: 3, totalCanjeadas: 0 }, // 3/10
-    },
-    historial: [
-      { fecha: '2026-10-10', servicio: 'Higiene Facial', profesional: 'María González', estampitasSumadas: 1, tarjetaId: 'card-facial', tarjetaNombre: 'Membresía Facial & Dermoestética' },
-      { fecha: '2026-10-24', servicio: 'Esmaltado Semipermanente', profesional: 'Luciana Gómez', estampitasSumadas: 1, tarjetaId: 'card-unas', tarjetaNombre: 'Membresía Uñas & Manicuría' },
-      { fecha: '2026-11-02', servicio: 'Limpieza Facial Profunda', profesional: 'María González', estampitasSumadas: 1, tarjetaId: 'card-facial', tarjetaNombre: 'Membresía Facial & Dermoestética' },
-    ],
-  },
-  102: {
-    clienteId: 102,
-    clienteNombre: 'Luciana Martínez',
-    estampitasActuales: 5,
-    estampitasRequeridas: 10,
-    totalCanjeadas: 0,
-    ultimaActualizacion: '2026-11-01 16:00',
-    progresosPorTipo: {
-      'card-unas': { tipoId: 'card-unas', estampitasActuales: 2, totalCanjeadas: 0 },
-      'card-facial': { tipoId: 'card-facial', estampitasActuales: 5, totalCanjeadas: 0 },
-      'card-masajes': { tipoId: 'card-masajes', estampitasActuales: 1, totalCanjeadas: 0 },
-      'card-vip': { tipoId: 'card-vip', estampitasActuales: 2, totalCanjeadas: 0 },
-    },
-    historial: [
-      { fecha: '2026-11-01', servicio: 'Peeling Químico', profesional: 'María González', estampitasSumadas: 1, tarjetaId: 'card-facial', tarjetaNombre: 'Membresía Facial & Dermoestética' },
-    ],
-  },
-  103: {
-    clienteId: 103,
-    clienteNombre: 'Mariana Benítez',
-    estampitasActuales: 3,
-    estampitasRequeridas: 10,
-    totalCanjeadas: 0,
-    ultimaActualizacion: '2026-10-30 14:15',
-    progresosPorTipo: {
-      'card-unas': { tipoId: 'card-unas', estampitasActuales: 1, totalCanjeadas: 0 },
-      'card-facial': { tipoId: 'card-facial', estampitasActuales: 3, totalCanjeadas: 0 },
-      'card-masajes': { tipoId: 'card-masajes', estampitasActuales: 4, totalCanjeadas: 0 }, // 4/6
-      'card-vip': { tipoId: 'card-vip', estampitasActuales: 1, totalCanjeadas: 0 },
-    },
-    historial: [
-      { fecha: '2026-10-30', servicio: 'Radiofrecuencia Tripolar', profesional: 'María González', estampitasSumadas: 1, tarjetaId: 'card-facial', tarjetaNombre: 'Membresía Facial & Dermoestética' },
-    ],
-  },
-  104: {
-    clienteId: 104,
-    clienteNombre: 'Sofía Romero',
-    estampitasActuales: 1,
-    estampitasRequeridas: 10,
-    totalCanjeadas: 0,
-    ultimaActualizacion: '2026-10-24 17:00',
-    progresosPorTipo: {
-      'card-unas': { tipoId: 'card-unas', estampitasActuales: 0, totalCanjeadas: 0 },
-      'card-facial': { tipoId: 'card-facial', estampitasActuales: 1, totalCanjeadas: 0 },
-      'card-masajes': { tipoId: 'card-masajes', estampitasActuales: 0, totalCanjeadas: 0 },
-      'card-vip': { tipoId: 'card-vip', estampitasActuales: 0, totalCanjeadas: 0 },
-    },
-    historial: [
-      { fecha: '2026-10-24', servicio: 'Higiene Dérmica Inicial', profesional: 'María González', estampitasSumadas: 1, tarjetaId: 'card-facial', tarjetaNombre: 'Membresía Facial & Dermoestética' },
-    ],
-  },
-};
+// Tarjetas iniciales vacías: cada cliente solo genera progreso al usar servicios o acreditar estampitas reales
+const TARJETAS_INICIALES: Record<number, TarjetaClienteLocal> = {};
 
 // Solicitud inicial de demostración (pendiente para que el admin la vea de inmediato si entra)
 const SOLICITUD_INICIAL_DEMO: SolicitudEstampitaQr = {
@@ -229,6 +158,48 @@ const SOLICITUD_INICIAL_DEMO: SolicitudEstampitaQr = {
   fechaHoraSolicitud: 'Hace 5 min',
   estado: 'pendiente',
   tarjetaTipoIdAsignada: 'card-facial',
+};
+
+export interface TarjetaActivaCliente {
+  tipo: TipoTarjetaMembresia;
+  estampitasActuales: number;
+  turnosCompletados: number;
+  turnosProgramados: number;
+  totalCanjeadas: number;
+  serviciosUsados: string[];
+  ultimaVisita?: string;
+}
+
+export interface TurnoParaFidelidad {
+  turnoId: number;
+  estado: string | number;
+  estaExpirado?: boolean;
+  fechaHoraInicio: string;
+  profesionalNombreCompleto?: string;
+  servicios?: { servicioId: number; nombre: string }[];
+}
+
+const esEstadoTurnoInvalido = (estado: string | number, estaExpirado?: boolean): boolean => {
+  if (estaExpirado) return true;
+  if (typeof estado === 'number') {
+    return estado === 4 || estado === 5 || estado === 6; // Cancelado, Ausente, Bloqueado
+  }
+  const norm = String(estado).toLowerCase().trim();
+  return (
+    norm === 'cancelado' ||
+    norm === 'ausente' ||
+    norm === 'bloqueado' ||
+    norm === 'expirado' ||
+    norm === '4' ||
+    norm === '5' ||
+    norm === '6'
+  );
+};
+
+const esEstadoTurnoCompletado = (estado: string | number): boolean => {
+  if (typeof estado === 'number') return estado === 3;
+  const norm = String(estado).toLowerCase().trim();
+  return norm === 'completado' || norm === '3';
 };
 
 export const lealtadService = {
@@ -362,13 +333,15 @@ export const lealtadService = {
       s.includes('semi') ||
       s.includes('kapping') ||
       s.includes('esmalte') ||
-      s.includes('soft gel')
+      s.includes('esculpida') ||
+      s.includes('soft gel') ||
+      s.includes('gel')
     ) {
       const match = tipos.find(t => t.categoria === 'Uñas');
       if (match) return match;
     }
 
-    // 2. Facial / Limpiezas / Dermo
+    // 2. Facial / Limpiezas / Dermo / Radiofrecuencia / HIFU
     if (
       s.includes('facial') ||
       s.includes('cut') ||
@@ -377,6 +350,10 @@ export const lealtadService = {
       s.includes('diamante') ||
       s.includes('higiene') ||
       s.includes('limpieza') ||
+      s.includes('radiofrecuencia') ||
+      s.includes('hifu') ||
+      s.includes('tensor') ||
+      s.includes('hidrat') ||
       s.includes('glow')
     ) {
       const match = tipos.find(t => t.categoria === 'Facial');
@@ -396,20 +373,122 @@ export const lealtadService = {
       if (match) return match;
     }
 
-    // 4. Corporal
-    if (s.includes('corporal') || s.includes('reductor') || s.includes('drenaje') || s.includes('modelador')) {
+    // 4. Corporal / Drenaje
+    if (
+      s.includes('corporal') ||
+      s.includes('reductor') ||
+      s.includes('drenaje') ||
+      s.includes('linf') ||
+      s.includes('modelador') ||
+      s.includes('maderoterapia') ||
+      s.includes('presoterapia')
+    ) {
       const match = tipos.find(t => t.categoria === 'Corporal' || t.categoria === 'Masajes');
       if (match) return match;
     }
 
     // 5. Pestañas / Cejas
-    if (s.includes('pestaña') || s.includes('ceja') || s.includes('lash') || s.includes('lifting')) {
+    if (s.includes('pestaña') || s.includes('ceja') || s.includes('lash') || s.includes('lifting') || s.includes('laminado')) {
       const match = tipos.find(t => t.categoria === 'Pestañas/Cejas');
       if (match) return match;
     }
 
     // 6. VIP o Primera activa
     return tipos.find(t => t.categoria === 'Todas') || tipos[0] || TIPOS_TARJETAS_PREDETERMINADOS[0];
+  },
+
+  /**
+   * Calcula las tarjetas de fidelidad activas EXCLUSIVAMENTE a partir de los turnos reales del cliente
+   * (más cualquier estampita ya acreditada por QR/mostrador). Nunca muestra tarjetas de servicios no utilizados.
+   */
+  calcularTarjetasActivasDesdeTurnos: (
+    turnos: TurnoParaFidelidad[],
+    tiposActivos: TipoTarjetaMembresia[],
+    tarjetaLocal?: TarjetaClienteLocal
+  ): TarjetaActivaCliente[] => {
+    const mapa = new Map<string, TarjetaActivaCliente>();
+
+    const obtenerOInicializar = (tipo: TipoTarjetaMembresia): TarjetaActivaCliente => {
+      const existente = mapa.get(tipo.id);
+      if (existente) return existente;
+      const nueva: TarjetaActivaCliente = {
+        tipo,
+        estampitasActuales: 0,
+        turnosCompletados: 0,
+        turnosProgramados: 0,
+        totalCanjeadas: 0,
+        serviciosUsados: [],
+      };
+      mapa.set(tipo.id, nueva);
+      return nueva;
+    };
+
+    // 1. Procesar los turnos reales del usuario (ignorando cancelados, ausentes, bloqueados y expirados)
+    for (const turno of turnos) {
+      if (esEstadoTurnoInvalido(turno.estado, turno.estaExpirado)) continue;
+      const servicios = turno.servicios && turno.servicios.length > 0 ? turno.servicios : [];
+      if (servicios.length === 0) continue;
+
+      const completado = esEstadoTurnoCompletado(turno.estado);
+
+      // Si un turno incluye múltiples servicios de la misma categoría, cuenta 1 visita por tarjeta en ese turno
+      const tarjetasTocadasEnEsteTurno = new Set<string>();
+
+      for (const srv of servicios) {
+        const tipoDeducido = lealtadService.determinarTipoTarjetaParaServicio(srv.nombre);
+        const tipoValido = tiposActivos.find(t => t.id === tipoDeducido.id);
+        if (!tipoValido) continue;
+
+        const entry = obtenerOInicializar(tipoValido);
+        if (!entry.serviciosUsados.includes(srv.nombre)) {
+          entry.serviciosUsados.push(srv.nombre);
+        }
+
+        if (!tarjetasTocadasEnEsteTurno.has(tipoValido.id)) {
+          tarjetasTocadasEnEsteTurno.add(tipoValido.id);
+          if (completado) {
+            entry.turnosCompletados += 1;
+          } else {
+            entry.turnosProgramados += 1;
+          }
+          if (!entry.ultimaVisita || turno.fechaHoraInicio > entry.ultimaVisita) {
+            entry.ultimaVisita = turno.fechaHoraInicio;
+          }
+        }
+      }
+    }
+
+    // 2. Integrar estampitas acreditadas por QR/recepción para este usuario (solo si > 0)
+    if (tarjetaLocal?.progresosPorTipo) {
+      for (const [tipoId, prog] of Object.entries(tarjetaLocal.progresosPorTipo)) {
+        const tieneActividadAcreditada = (prog.estampitasActuales || 0) > 0 || (prog.totalCanjeadas || 0) > 0;
+        if (!tieneActividadAcreditada) continue;
+
+        const tipoValido = tiposActivos.find(t => t.id === tipoId);
+        if (!tipoValido) continue;
+
+        const entry = obtenerOInicializar(tipoValido);
+        entry.estampitasActuales = Math.max(entry.turnosCompletados, prog.estampitasActuales || 0);
+        entry.totalCanjeadas = Math.max(entry.totalCanjeadas, prog.totalCanjeadas || 0);
+      }
+    }
+
+    // 3. Finalizar conteo de estampitas (corazones = máximo entre turnos completados y acreditados)
+    const resultado: TarjetaActivaCliente[] = [];
+    for (const entry of mapa.values()) {
+      entry.estampitasActuales = Math.max(entry.estampitasActuales, entry.turnosCompletados);
+      const premiosPorTurnos = Math.floor(entry.estampitasActuales / Math.max(1, entry.tipo.estampitasRequeridas));
+      entry.totalCanjeadas = Math.max(entry.totalCanjeadas, premiosPorTurnos);
+      resultado.push(entry);
+    }
+
+    // Ordenar: primero las que más corazones tienen, luego las que tienen turnos programados
+    return resultado.sort((a, b) => {
+      if (b.estampitasActuales !== a.estampitasActuales) {
+        return b.estampitasActuales - a.estampitasActuales;
+      }
+      return b.turnosProgramados - a.turnosProgramados;
+    });
   },
 
   // ── 2. SOLICITUDES Y FLUJO DE ESTAMPITAS QR ──
@@ -715,10 +794,7 @@ export const lealtadService = {
     if ((tarjetas as any)[key]) {
       const t = (tarjetas as any)[key];
       if (!t.progresosPorTipo) {
-        t.progresosPorTipo = {
-          'card-unas': { tipoId: 'card-unas', estampitasActuales: Math.min(3, t.estampitasActuales || 0), totalCanjeadas: 0 },
-          'card-facial': { tipoId: 'card-facial', estampitasActuales: t.estampitasActuales || 0, totalCanjeadas: t.totalCanjeadas || 0 },
-        };
+        t.progresosPorTipo = {};
       }
       return t;
     }
@@ -730,12 +806,7 @@ export const lealtadService = {
       estampitasRequeridas: 6,
       totalCanjeadas: 0,
       ultimaActualizacion: new Date().toLocaleString('es-AR'),
-      progresosPorTipo: {
-        'card-unas': { tipoId: 'card-unas', estampitasActuales: 0, totalCanjeadas: 0 },
-        'card-facial': { tipoId: 'card-facial', estampitasActuales: 0, totalCanjeadas: 0 },
-        'card-masajes': { tipoId: 'card-masajes', estampitasActuales: 0, totalCanjeadas: 0 },
-        'card-vip': { tipoId: 'card-vip', estampitasActuales: 0, totalCanjeadas: 0 },
-      },
+      progresosPorTipo: {},
       historial: [],
     };
     (tarjetas as any)[key] = nueva;

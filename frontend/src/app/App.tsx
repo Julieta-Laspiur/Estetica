@@ -451,7 +451,7 @@ export default function App() {
             </div>
           );
         }
-        return <TarjetaLealtad currentUser={currentUser} />;
+        return <TarjetaLealtad currentUser={currentUser} onNavigate={handleNavigateCliente} />;
 
       case 'chat':
         return (
