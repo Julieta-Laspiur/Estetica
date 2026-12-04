@@ -24,6 +24,7 @@ public class ConsultarAsistenteIACommandHandler : IRequestHandler<ConsultarAsist
     {
         Usuario? usuario = null;
         DiagnosticoPiel? ultimoDiagnostico = null;
+        List<RagHistorialMensaje>? historialPrevio = null;
 
         // 1. Obtener contexto dermatológico del cliente si está autenticado (HU-11, RF-09)
         if (request.UsuarioId.HasValue)
@@ -32,6 +33,20 @@ public class ConsultarAsistenteIACommandHandler : IRequestHandler<ConsultarAsist
             if (usuario != null)
             {
                 ultimoDiagnostico = await _unitOfWork.DiagnosticosPiel.GetUltimoDiagnosticoAsync(request.UsuarioId.Value, cancellationToken);
+
+                // Obtener hasta las últimas 5 interacciones previas para dar coherencia conversacional y evitar re-saludos
+                var conversacionesPrevias = await _unitOfWork.ConversacionesIA.GetHistorialByUsuarioIdAsync(usuario.UsuarioId, 5, cancellationToken);
+                if (conversacionesPrevias != null && conversacionesPrevias.Any())
+                {
+                    historialPrevio = conversacionesPrevias
+                        .OrderBy(c => c.Fecha)
+                        .SelectMany(c => new[]
+                        {
+                            new RagHistorialMensaje("user", c.Pregunta),
+                            new RagHistorialMensaje("model", c.Respuesta)
+                        })
+                        .ToList();
+                }
             }
         }
 
@@ -74,7 +89,8 @@ public class ConsultarAsistenteIACommandHandler : IRequestHandler<ConsultarAsist
             ProductosEnStock: productosEnStock,
             ServiciosActivos: serviciosActivos,
             ApiKeyOverride: request.ApiKey,
-            ModeloOverride: request.Modelo
+            ModeloOverride: request.Modelo,
+            HistorialPrevio: historialPrevio
         );
 
         // 5. Inferencia RAG con guardrails médicos y de marcas ajenas (HU-12)

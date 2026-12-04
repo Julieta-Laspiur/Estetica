@@ -1,5 +1,10 @@
 namespace Estetica.Application.Interfaces;
 
+public record RagHistorialMensaje(
+    string Rol,
+    string Texto
+);
+
 public record RagConsultaContexto(
     string Pregunta,
     string? ClienteNombre,
@@ -9,7 +14,8 @@ public record RagConsultaContexto(
     IReadOnlyList<RagProductoItem> ProductosEnStock,
     IReadOnlyList<RagServicioItem> ServiciosActivos,
     string? ApiKeyOverride = null,
-    string? ModeloOverride = null
+    string? ModeloOverride = null,
+    IReadOnlyList<RagHistorialMensaje>? HistorialPrevio = null
 );
 
 public record RagProductoItem(

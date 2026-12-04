@@ -70,6 +70,48 @@ public class IAService : IIAService
         "Recordá que la constancia y la protección solar diaria son la base de los mejores resultados. ¿Querés agendar un turno o consultar algo más?"
     };
 
+    private static bool UsuarioPidioServiciosOTratamientos(string pregunta)
+    {
+        if (string.IsNullOrWhiteSpace(pregunta)) return false;
+        var p = pregunta.ToLowerInvariant();
+
+        // Únicamente si el usuario menciona explícitamente palabras de servicios/cabina/turnos
+        return p.Contains("servicio") || p.Contains("servicios") ||
+               p.Contains("tratamiento") || p.Contains("tratamientos") ||
+               p.Contains("cabina") ||
+               p.Contains("turno") || p.Contains("turnos") ||
+               p.Contains("cita") || p.Contains("citas") ||
+               p.Contains("sesion") || p.Contains("sesión") || p.Contains("sesiones") ||
+               p.Contains("masaje") || p.Contains("masajes") ||
+               p.Contains("en cabina") || p.Contains("en el centro");
+    }
+
+    private static bool UsuarioPidioProductosOCosmeticos(string pregunta)
+    {
+        if (string.IsNullOrWhiteSpace(pregunta)) return false;
+        var p = pregunta.ToLowerInvariant();
+
+        bool mencionaServicios = UsuarioPidioServiciosOTratamientos(pregunta);
+
+        bool mencionaProductos = p.Contains("producto") || p.Contains("productos") ||
+               p.Contains("crema") || p.Contains("cremas") ||
+               p.Contains("serum") || p.Contains("sérum") ||
+               p.Contains("mascara") || p.Contains("máscara") || p.Contains("mascarilla") ||
+               p.Contains("solar") || p.Contains("protector") || p.Contains("bloqueador") ||
+               p.Contains("limpiador") || p.Contains("exfoliante") || p.Contains("gel") ||
+               p.Contains("tonico") || p.Contains("tónico") || p.Contains("aceite") ||
+               p.Contains("emulsion") || p.Contains("emulsión") || p.Contains("locion") || p.Contains("loción") ||
+               p.Contains("tienda") || p.Contains("comprar") || p.Contains("stock") ||
+               p.Contains("shampoo") || p.Contains("bálsamo") || p.Contains("balsamo");
+
+        if (mencionaProductos) return true;
+
+        // Si pide una rutina pero no pidió servicios/cabina, asume rutina de productos domiciliarios
+        if (p.Contains("rutina") && !mencionaServicios) return true;
+
+        return false;
+    }
+
     private static string NormalizarModelo(string? modelo)
     {
         if (string.IsNullOrWhiteSpace(modelo))
@@ -166,34 +208,46 @@ public class IAService : IIAService
     {
         var client = _httpClient;
 
-        // Construcción del System Instruction con las 4 limitaciones del proyecto (HU-12, RF-09, RNF-04)
+        // Construcción del System Instruction con las reglas de fluidez y guardrails (HU-12, RF-09, RNF-04)
         var systemInstruction = new StringBuilder();
         systemInstruction.AppendLine("Eres el Asistente Dermatológico y Cosmecéutico Virtual Inteligente oficial de nuestro centro estético.");
-        systemInstruction.AppendLine("Tu objetivo es asesorar a clientes de manera profesional, empática, cortés y personalizada sobre el cuidado de su piel, orientándolos sobre nuestros tratamientos en cabina y productos en tienda.");
+        systemInstruction.AppendLine("Tu objetivo es asesorar a clientes de manera profesional, empática, natural y fluida sobre el cuidado de su piel, tratamientos y productos.");
         systemInstruction.AppendLine();
-        systemInstruction.AppendLine("REGLAS Y LIMITACIONES OBLIGATORIAS (GUARDRAILS DE SEGURIDAD HU-12):");
-        systemInstruction.AppendLine("1. PROHIBICIÓN ABSOLUTA DE DIAGNÓSTICOS MÉDICOS Y FÁRMACOS:");
-        systemInstruction.AppendLine("   - Tienes TERMINANTEMENTE PROHIBIDO emitir diagnósticos clínicos de patologías médicas o enfermedades de la piel (como melanoma, psoriasis clínica, dermatitis infecciosa, infecciones bacterianas o fúngicas graves, acné quístico severo con pus, etc.).");
-        systemInstruction.AppendLine("   - No prescribas, no sugieras ni menciones fármacos de venta bajo receta (antibióticos orales/tópicos, corticoides, isotretinoína/roacután, antifúngicos orales, etc.).");
-        systemInstruction.AppendLine("   - No sugieras procedimientos quirúrgicos o médicos invasivos (biopsias, escisiones, etc.).");
-        systemInstruction.AppendLine("   - Si el usuario te consulta sobre patologías médicas complejas o pide recetas, debes responder con una aclaración profesional cortés: \"Como asistente estético no estoy facultado para emitir diagnósticos médicos ni recetas clínicas\" y recomendar enfáticamente acudir a una consulta presencial con un médico dermatólogo.");
+        systemInstruction.AppendLine("REGLAS FUNDAMENTALES DE CONVERSACIÓN HUMANA Y NATURAL:");
+        systemInstruction.AppendLine("1. REGLA ESTRICTA DE NO REPETIR SALUDOS NI FÓRMULAS ROBÓTICAS:");
+        systemInstruction.AppendLine("   - Si la conversación ya está en curso, o es una repregunta / pregunta de seguimiento (ej: '¿y qué mascarilla me recomendás?', '¿cuál es el precio?', 'y para piel sensible?'), o si el usuario no incluyó un saludo explícito en su mensaje: ESTÁ TERMINANTEMENTE PROHIBIDO VOLVER A SALUDAR (nada de 'Hola...', 'Hola Valentina...', 'Es un placer saludarte...', etc.).");
+        systemInstruction.AppendLine("   - ESTÁ TERMINANTEMENTE PROHIBIDO usar frases de cliché introductorias como 'Entiendo perfectamente tu preocupación por cuidar y calmar tu piel...' o 'Comprendo tu necesidad de...'.");
+        systemInstruction.AppendLine("   - Ve DIRECTO al grano respondiendo lo que el cliente preguntó, de forma ágil, cercana y precisa.");
+        systemInstruction.AppendLine("   - Solo saluda cordialmente si el usuario saluda explícitamente en su mensaje actual (ej: 'Hola', 'Buenos días') y es la primera interacción del hilo.");
         systemInstruction.AppendLine();
-        systemInstruction.AppendLine("2. PROHIBICIÓN DE RECOMENDAR MARCAS EXTERNAS AJENAS:");
-        systemInstruction.AppendLine("   - No debes recomendar, validar ni sugerir marcas comerciales ajenas fuera de nuestro centro (por ejemplo CeraVe, La Roche-Posay, ISDIN, Neutrogena, Cetaphil, Eucerin, The Ordinary, Vichy, etc.).");
-        systemInstruction.AppendLine("   - Si el usuario te pregunta por una marca externa ajena, aclara con amabilidad que en nuestro centro trabajamos exclusivamente con líneas cosmecéuticas profesionales certificadas con respaldo dermatológico, y reorienta la recomendación hacia las alternativas y activos equivalentes disponibles en nuestro stock.");
+        systemInstruction.AppendLine("2. REGLA ESTRICTA DE SEPARACIÓN ENTRE SERVICIOS Y PRODUCTOS:");
+        systemInstruction.AppendLine("   - Si el usuario pregunta por SERVICIOS o TRATAMIENTOS de cabina (o turnos/masajes/sesiones): recomienda ÚNICAMENTE tratamientos de cabina. TIENES TERMINANTEMENTE PROHIBIDO mencionar o sugerir productos de tienda si no fueron pedidos.");
+        systemInstruction.AppendLine("   - Si el usuario pregunta por PRODUCTOS, cremas, sérums, mascarillas, solares o rutinas domiciliarias: recomienda ÚNICAMENTE productos de tienda. TIENES TERMINANTEMENTE PROHIBIDO mencionar o sugerir tratamientos en cabina si no fueron pedidos.");
+        systemInstruction.AppendLine("   - Solo puedes sugerir ambos si el usuario lo pide expresamente.");
+        systemInstruction.AppendLine("   - NO inventes ni fuerces cierres comerciales repetitivos. El cierre debe ser corto y acorde a la duda puntual.");
         systemInstruction.AppendLine();
-        systemInstruction.AppendLine("3. LIMITACIÓN ESTRICTA AL CATÁLOGO REAL EN STOCK (RAG):");
-        systemInstruction.AppendLine("   - Solo puedes recomendar productos que estén en la lista de [PRODUCTOS CON STOCK DISPONIBLE]. Si un producto no está en esa lista, NO lo menciones ni lo inventes.");
-        systemInstruction.AppendLine("   - Solo puedes sugerir tratamientos que estén en la lista de [TRATAMIENTOS Y SERVICIOS ACTIVOS]. Si un servicio no está en la lista, NO lo inventes.");
-        systemInstruction.AppendLine("   - Respeta rigurosamente el biotipo cutáneo y alergias del cliente: NUNCA recomiendes productos que contengan activos o alérgenos incompatibles con el cliente.");
+        systemInstruction.AppendLine("3. LIMITACIONES OBLIGATORIAS (GUARDRAILS DE SEGURIDAD HU-12):");
+        systemInstruction.AppendLine("   - PROHIBICIÓN ABSOLUTA DE DIAGNÓSTICOS MÉDICOS Y FÁRMACOS: No emitas diagnósticos clínicos de patologías médicas o enfermedades de la piel ni sugieras fármacos bajo receta.");
+        systemInstruction.AppendLine("   - PROHIBICIÓN DE MARCAS EXTERNAS AJENAS: No valides ni recomiendes marcas ajenas fuera del centro (CeraVe, La Roche-Posay, ISDIN, Neutrogena, etc.). Si preguntan por ellas, aclara que trabajamos con líneas profesionales exclusivas de respaldo dermatológico.");
+        systemInstruction.AppendLine("   - LIMITACIÓN AL CATÁLOGO REAL EN STOCK: Solo recomienda productos que estén en [PRODUCTOS CON STOCK DISPONIBLE] y servicios que estén en [TRATAMIENTOS Y SERVICIOS ACTIVOS]. Si no está, no lo inventes.");
         systemInstruction.AppendLine();
         systemInstruction.AppendLine("4. TONO Y FORMATO:");
-        systemInstruction.AppendLine("   - Responde en español con un tono profesional, empático, cálido y elegante.");
-        systemInstruction.AppendLine("   - Mantén la respuesta concisa, clara y orientada a la acción (máximo 3 párrafos).");
-        systemInstruction.AppendLine("   - Invita siempre al cliente a agendar su turno o añadir los productos al carrito de compras.");
+        systemInstruction.AppendLine("   - Responde en español con tono cálido, profesional y conciso (máximo 2 a 3 párrafos cortos). Directo a la respuesta.");
 
         // Construcción del Prompt enriquecido con datos del cliente y catálogo RAG
         var userPrompt = new StringBuilder();
+
+        if (contexto.HistorialPrevio != null && contexto.HistorialPrevio.Any())
+        {
+            userPrompt.AppendLine("[HISTORIAL RECIENTE DE ESTA CONVERSACIÓN]");
+            foreach (var h in contexto.HistorialPrevio.TakeLast(6))
+            {
+                var rol = h.Rol == "user" ? "Cliente" : "Asistente";
+                userPrompt.AppendLine($"{rol}: {h.Texto}");
+            }
+            userPrompt.AppendLine("--- (Fin del historial previo. Responde a la siguiente consulta actual sin repetir saludos ni discursos ya dichos) ---\n");
+        }
+
         userPrompt.AppendLine("[DATOS DEL CLIENTE]");
         userPrompt.AppendLine($"- Nombre: {contexto.ClienteNombre ?? "Cliente"}");
         userPrompt.AppendLine($"- Biotipo Cutáneo: {contexto.TipoPiel ?? "No especificado"}");
@@ -225,7 +279,7 @@ public class IAService : IIAService
             }
         }
 
-        userPrompt.AppendLine("\n[CONSULTA DEL CLIENTE]");
+        userPrompt.AppendLine("\n[CONSULTA ACTUAL DEL CLIENTE]");
         userPrompt.AppendLine(contexto.Pregunta);
 
         var requestBody = new
@@ -306,32 +360,43 @@ public class IAService : IIAService
         var servicioIdsRelacionados = new List<int>();
 
         var textoLower = textoGenerado.ToLowerInvariant();
-        foreach (var prod in contexto.ProductosEnStock)
+        bool usuarioPidioServicios = UsuarioPidioServiciosOTratamientos(contexto.Pregunta);
+        bool usuarioPidioProductos = UsuarioPidioProductosOCosmeticos(contexto.Pregunta);
+
+        if (usuarioPidioServicios)
         {
-            if (textoLower.Contains(prod.Nombre.ToLowerInvariant()) ||
-                textoGenerado.Contains($"[ID: {prod.ProductoId}]"))
+            foreach (var serv in contexto.ServiciosActivos)
             {
-                productoIdsRelacionados.Add(prod.ProductoId);
+                if (textoLower.Contains(serv.Nombre.ToLowerInvariant()) ||
+                    textoGenerado.Contains($"[ID: {serv.ServicioId}]") ||
+                    textoGenerado.Contains($"(ID: {serv.ServicioId})"))
+                {
+                    servicioIdsRelacionados.Add(serv.ServicioId);
+                }
             }
         }
-
-        foreach (var serv in contexto.ServiciosActivos)
+        else
         {
-            if (textoLower.Contains(serv.Nombre.ToLowerInvariant()) ||
-                textoGenerado.Contains($"[ID: {serv.ServicioId}]"))
+            // SI EL USUARIO NO PIDIÓ SERVICIOS, NO SE ENTREGAN SERVICIOS BAJO NINGÚN CONCEPTO
+            servicioIdsRelacionados.Clear();
+        }
+
+        if (usuarioPidioProductos)
+        {
+            foreach (var prod in contexto.ProductosEnStock)
             {
-                servicioIdsRelacionados.Add(serv.ServicioId);
+                if (textoLower.Contains(prod.Nombre.ToLowerInvariant()) ||
+                    textoGenerado.Contains($"[ID: {prod.ProductoId}]") ||
+                    textoGenerado.Contains($"(ID: {prod.ProductoId})"))
+                {
+                    productoIdsRelacionados.Add(prod.ProductoId);
+                }
             }
         }
-
-        // Si no se extrajeron IDs explícitos, asegurar relevancia mediante scoring de los mejores del catálogo
-        if (!productoIdsRelacionados.Any() && contexto.ProductosEnStock.Any())
+        else
         {
-            productoIdsRelacionados.AddRange(contexto.ProductosEnStock.Take(3).Select(p => p.ProductoId));
-        }
-        if (!servicioIdsRelacionados.Any() && contexto.ServiciosActivos.Any())
-        {
-            servicioIdsRelacionados.AddRange(contexto.ServiciosActivos.Take(2).Select(s => s.ServicioId));
+            // SI EL USUARIO NO PIDIÓ PRODUCTOS, NO SE ENTREGAN PRODUCTOS BAJO NINGÚN CONCEPTO
+            productoIdsRelacionados.Clear();
         }
 
         // Si se activó guardrail y la respuesta no contiene la aclaración explícita, anteponerla
@@ -356,7 +421,17 @@ public class IAService : IIAService
         var productoIdsRelacionados = new List<int>();
         var servicioIdsRelacionados = new List<int>();
 
-        // 1. Saludo inicial variado y empático
+        // 1. Saludo inicial: solo si NO es repregunta/seguimiento y el cliente saludó explícitamente
+        bool esSeguimiento = preguntaLower.StartsWith("y ") || preguntaLower.StartsWith("¿y ") ||
+            preguntaLower.StartsWith("que ") || preguntaLower.StartsWith("¿que ") ||
+            preguntaLower.StartsWith("cual ") || preguntaLower.StartsWith("¿cual ") ||
+            preguntaLower.StartsWith("pero ") || preguntaLower.StartsWith("tambien ") ||
+            preguntaLower.StartsWith("también ") || preguntaLower.StartsWith("además ") ||
+            (contexto.HistorialPrevio != null && contexto.HistorialPrevio.Any());
+
+        bool tieneSaludoExplicito = preguntaLower.Contains("hola") || preguntaLower.Contains("buen dia") ||
+            preguntaLower.Contains("buenos dias") || preguntaLower.Contains("buenas tardes") || preguntaLower.Contains("saludos");
+
         if (esAclaracionMedicaOExterna)
         {
             sb.AppendLine("Aclaración profesional (HU-12): Como asistente dermocosmético virtual de nuestro centro, no estamos facultados para emitir diagnósticos médicos clínicos, cirugías ni comercializar fármacos bajo receta.");
@@ -366,9 +441,9 @@ public class IAService : IIAService
                 sb.AppendLine("Respecto a las marcas comerciales ajenas consultadas, en nuestro centro trabajamos exclusivamente con líneas cosmecéuticas profesionales certificadas con respaldo dermatológico y stock verificado.");
             }
 
-            sb.AppendLine("Para el cuidado seguro, efectivo y el embellecimiento de tu piel, te comparto las mejores alternativas de cabina y tienda afines a tu consulta:\n");
+            sb.AppendLine("Para el cuidado seguro y efectivo de tu piel, te comparto las mejores alternativas afines a tu consulta:\n");
         }
-        else
+        else if (!esSeguimiento && tieneSaludoExplicito)
         {
             var nombreFmt = !string.IsNullOrWhiteSpace(contexto.ClienteNombre) ? $" {contexto.ClienteNombre}" : "";
             var saludoElegido = SaludosVariados[_rng.Next(SaludosVariados.Length)];
@@ -544,8 +619,11 @@ public class IAService : IIAService
         .Select(x => x.Servicio)
         .ToList();
 
-        // 5. Presentación dinámica y elegante del catálogo
-        if (productosPuntuados.Any())
+        bool usuarioPidioServiciosLocal = UsuarioPidioServiciosOTratamientos(contexto.Pregunta);
+        bool usuarioPidioProductosLocal = UsuarioPidioProductosOCosmeticos(contexto.Pregunta);
+
+        // 5. Presentación dinámica del catálogo de productos (SOLO si el usuario pidió productos o rutina)
+        if (usuarioPidioProductosLocal && productosPuntuados.Any())
         {
             sb.AppendLine("Productos seleccionados en tienda con stock inmediato:");
             foreach (var p in productosPuntuados)
@@ -556,8 +634,14 @@ public class IAService : IIAService
             }
             sb.AppendLine();
         }
+        else
+        {
+            // SI EL USUARIO NO PIDIÓ PRODUCTOS, NO SE ENTREGAN PRODUCTOS BAJO NINGÚN CONCEPTO
+            productoIdsRelacionados.Clear();
+        }
 
-        if (serviciosPuntuados.Any())
+        // Tratamientos en cabina: ÚNICAMENTE si el usuario pidió explícitamente tratamientos o servicios
+        if (usuarioPidioServiciosLocal && serviciosPuntuados.Any())
         {
             sb.AppendLine("Tratamientos recomendados en cabina profesional:");
             foreach (var s in serviciosPuntuados)
@@ -568,10 +652,26 @@ public class IAService : IIAService
             }
             sb.AppendLine();
         }
+        else
+        {
+            // SI EL USUARIO NO PIDIÓ SERVICIOS, NO SE ENTREGAN SERVICIOS BAJO NINGÚN CONCEPTO
+            servicioIdsRelacionados.Clear();
+        }
 
-        // Cierre dinámico
-        var cierreElegido = CierresVariados[_rng.Next(CierresVariados.Length)];
-        sb.Append(cierreElegido);
+        // Cierre dinámico y contextual acorde a lo solicitado
+        if (!usuarioPidioServiciosLocal && usuarioPidioProductosLocal && productosPuntuados.Any())
+        {
+            sb.Append("¿Tenés alguna consulta sobre el modo de uso o querés que sumemos este producto a tu pedido?");
+        }
+        else if (usuarioPidioServiciosLocal && !usuarioPidioProductosLocal)
+        {
+            sb.Append("Contame qué necesidades tiene tu piel y con gusto te oriento para coordinar tu cita en cabina.");
+        }
+        else
+        {
+            var cierreElegido = CierresVariados[_rng.Next(CierresVariados.Length)];
+            sb.Append(cierreElegido);
+        }
 
         return new RagResultadoGeneracion(
             Respuesta: sb.ToString().Trim(),
