@@ -89,12 +89,12 @@ pnpm-debug.log*
 Thumbs.db
 desktop.ini
 proyecto.md
-perfiladmin.md
+ROLES_Y_PERFILES_USUARIOS.md
 DOCUMENTACION_GENERAL_SISTEMA.md
 scratch/
 
 # =========================
-# Archivos subidos por usuarios / uploads
+# Archivos subidos por usuarios / uploads e imágenes
 # =========================
 **/wwwroot/uploads/*
 !**/wwwroot/uploads/**/.gitkeep
@@ -103,5 +103,12 @@ scratch/
 *.jpg
 *.jpeg
 *.png
-!frontend/src/assets/**
-!frontend/public/**
+*.gif
+*.bmp
+*.svg
+*.ico
+*.tiff
+*.avif
+
+# Excepción: logo del botón flotante del chatbot requerido por el build de Vercel
+!frontend/src/assets/chatbot-logo.jpg
