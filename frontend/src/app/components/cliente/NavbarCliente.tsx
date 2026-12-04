@@ -1,4 +1,4 @@
-import { ShoppingCart, User, QrCode, Calendar, ShoppingBag, MessageCircle, Menu, X, Heart, Search, LogOut, Shield, Sparkles } from 'lucide-react';
+import { ShoppingCart, User, QrCode, Calendar, ShoppingBag, Menu, X, Heart, Search, LogOut, Shield, Sparkles } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import type { AuthUser } from '../../../services/api';
 import {
@@ -82,7 +82,6 @@ export function NavbarCliente({
         { id: 'reservar', label: 'Reservar Turno', icon: Calendar },
         { id: 'productos', label: 'Productos', icon: ShoppingBag },
         { id: 'lealtad', label: 'Mi Tarjeta', icon: QrCode },
-        { id: 'chat', label: 'Consultorio IA', icon: MessageCircle },
     ];
 
     // El administrador no utiliza la tarjeta de lealtad como cliente

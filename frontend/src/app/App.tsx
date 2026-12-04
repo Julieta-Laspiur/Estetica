@@ -44,6 +44,7 @@ export default function App() {
   const [activeSection, setActiveSection] = useState('inicio');
   const [adminMobileMenuOpen, setAdminMobileMenuOpen] = useState(false);
   const [servicioParaReserva, setServicioParaReserva] = useState<string | null>(null);
+  const [chatbotOpen, setChatbotOpen] = useState(false);
 
   // Cargar lista de deseos del cliente activo (no expira, no se borra al cerrar sesión)
   const [wishlistItems, setWishlistItems] = useState<WishlistItem[]>(() =>
@@ -163,9 +164,17 @@ export default function App() {
     alert('¡Todos los productos de tu lista de deseos fueron agregados al carrito!');
   };
 
+  const handleNavigateCliente = (section: string) => {
+    if (section === 'chat') {
+      setChatbotOpen(true);
+      return;
+    }
+    setActiveSection(section);
+  };
+
   const handleSelectServiceFromCatalog = (serviceId: string) => {
     if (serviceId === 'chat') {
-      setActiveSection('chat');
+      setChatbotOpen(true);
       return;
     }
     setServicioParaReserva(serviceId);
@@ -180,6 +189,7 @@ export default function App() {
   const handleLogout = () => {
     authApi.logout();
     setCurrentUser(null);
+    setChatbotOpen(false);
     // Preservar de forma permanente los datos del usuario desconectado y cargar la vista limpia de invitado
     setWishlistItems(clienteStorageService.cargarWishlist(null));
     setCarritoItems(clienteStorageService.cargarCarrito(null));
@@ -381,7 +391,7 @@ export default function App() {
       case 'inicio':
         return (
           <InicioCliente
-            onNavigate={setActiveSection}
+            onNavigate={handleNavigateCliente}
             onSelectService={handleSelectServiceFromCatalog}
             wishlistIds={wishlistItems.map(item => item.id)}
             onToggleWishlist={handleToggleWishlist}
@@ -710,9 +720,11 @@ export default function App() {
       {currentUser?.rol !== 'Profesional' && activeSection !== 'perfil' && (
         <FloatingChatbotDrawer
           currentUser={currentUser}
+          isOpen={chatbotOpen}
+          onOpenChange={setChatbotOpen}
           onAddToCart={handleAddToCart}
           onSelectService={handleSelectServiceFromCatalog}
-          onNavigate={setActiveSection}
+          onNavigate={handleNavigateCliente}
         />
       )}
     </div>
