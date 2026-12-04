@@ -712,8 +712,9 @@ export const chatIAApi = {
     return request<GeminiEstadoDto>('/diagnosticoia/estado-gemini');
   },
 
-  getHistorial: (limite: number = 50): Promise<ConversacionIADto[]> => {
-    return request<ConversacionIADto[]>(`/diagnosticoia/conversaciones?limite=${limite}`);
+  getHistorial: (limite: number = 50, usuarioId?: number): Promise<ConversacionIADto[]> => {
+    const query = usuarioId ? `?limite=${limite}&usuarioId=${usuarioId}` : `?limite=${limite}`;
+    return request<ConversacionIADto[]>(`/diagnosticoia/conversaciones${query}`);
   },
 
   getRecomendacion: (): Promise<RecomendacionPersonalizadaDto> => {

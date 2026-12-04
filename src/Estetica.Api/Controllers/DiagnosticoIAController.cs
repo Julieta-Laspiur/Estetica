@@ -53,9 +53,11 @@ public class DiagnosticoIAController : ControllerBase
     [HttpPost("consultar-asistente")]
     public async Task<ActionResult<ConversacionIADto>> ConsultarAsistente([FromBody] ConsultarAsistenteRequest request)
     {
-        int? usuarioId = request.UsuarioId.HasValue && (_currentUserService.EstaEnRol("Administrador") || _currentUserService.EstaEnRol("Recepcionista") || _currentUserService.EstaEnRol("Profesional"))
-            ? request.UsuarioId.Value
-            : _currentUserService.UsuarioId;
+        int? usuarioId = _currentUserService.UsuarioId ?? request.UsuarioId;
+        if (request.UsuarioId.HasValue && (_currentUserService.EstaEnRol("Administrador") || _currentUserService.EstaEnRol("Recepcionista") || _currentUserService.EstaEnRol("Profesional")))
+        {
+            usuarioId = request.UsuarioId.Value;
+        }
 
         var command = new ConsultarAsistenteIACommand(usuarioId, request.Pregunta, request.ApiKey, request.Modelo);
         var conversacion = await _mediator.Send(command);
@@ -93,14 +95,20 @@ public class DiagnosticoIAController : ControllerBase
     /// HU-12: Consultar el historial de preguntas y respuestas del asistente conversacional del cliente autenticado.
     /// </summary>
     [HttpGet("conversaciones")]
-    public async Task<ActionResult<IReadOnlyList<ConversacionIADto>>> GetHistorialConversaciones([FromQuery] int limite = 50)
+    public async Task<ActionResult<IReadOnlyList<ConversacionIADto>>> GetHistorialConversaciones([FromQuery] int limite = 50, [FromQuery] int? usuarioId = null)
     {
-        if (!_currentUserService.UsuarioId.HasValue)
+        int? targetUserId = _currentUserService.UsuarioId ?? usuarioId;
+        if (usuarioId.HasValue && (_currentUserService.EstaEnRol("Administrador") || _currentUserService.EstaEnRol("Recepcionista") || _currentUserService.EstaEnRol("Profesional")))
+        {
+            targetUserId = usuarioId.Value;
+        }
+
+        if (!targetUserId.HasValue)
         {
             return Ok(Array.Empty<ConversacionIADto>());
         }
 
-        var historial = await _mediator.Send(new GetHistorialConversacionesQuery(_currentUserService.UsuarioId.Value, limite));
+        var historial = await _mediator.Send(new GetHistorialConversacionesQuery(targetUserId.Value, limite));
         return Ok(historial);
     }
 

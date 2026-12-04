@@ -115,12 +115,15 @@ export function ChatIA({ currentUser, onAddToCart, onSelectService, wishlistIds 
         scrollToBottom();
     }, [messages, isTyping]);
 
-    // Cargar historial de chat si está autenticado
+    // Cargar historial de chat si está autenticado y aislar por usuario
     useEffect(() => {
         let mounted = true;
 
         if (currentUser) {
-            chatIAApi.getHistorial(20)
+            // Limpiar mensajes temporales para evitar contaminación visual entre cuentas
+            setMessages([]);
+
+            chatIAApi.getHistorial(20, currentUser.usuarioId)
                 .then(history => {
                     if (!mounted) return;
                     if (history && history.length > 0) {
@@ -185,7 +188,7 @@ Cuento con acceso en tiempo real a nuestro catálogo de servicios, inventario ve
         return () => {
             mounted = false;
         };
-    }, [currentUser]);
+    }, [currentUser?.usuarioId]);
 
     // Cargar recomendaciones personalizadas cuando se abre la pestaña (HU-11)
     const cargarRecomendacion = () => {
