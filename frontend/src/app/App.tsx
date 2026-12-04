@@ -23,6 +23,7 @@ import { ListaDeseos } from './components/cliente/ListaDeseos';
 import { AuthPage } from './components/cliente/AuthPage';
 import { PerfilCliente } from './components/cliente/PerfilCliente';
 import { PanelProfesional } from './components/profesional/PanelProfesional';
+import { FloatingChatbotDrawer } from './components/FloatingChatbotDrawer';
 import { authApi, pagosApi, type AuthUser } from '../services/api';
 import { configuracionService } from '../services/configuracionService';
 import {
@@ -705,6 +706,15 @@ export default function App() {
       <main>
         {renderClienteSection()}
       </main>
+      {/* El chatbot flotante es exclusivo de la experiencia del cliente y la tienda e-commerce (no para profesionales ni en la sección de perfil) */}
+      {currentUser?.rol !== 'Profesional' && activeSection !== 'perfil' && (
+        <FloatingChatbotDrawer
+          currentUser={currentUser}
+          onAddToCart={handleAddToCart}
+          onSelectService={handleSelectServiceFromCatalog}
+          onNavigate={setActiveSection}
+        />
+      )}
     </div>
   );
 }
