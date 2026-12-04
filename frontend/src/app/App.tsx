@@ -64,6 +64,11 @@ export default function App() {
     setCarritoItems(clienteStorageService.cargarCarrito(currentUser));
   }, [currentUser?.usuarioId, currentUser?.email]);
 
+  // Sincronizar configuración global (logos, nombre, banners, horarios) desde PostgreSQL al cargar o cambiar sesión
+  useEffect(() => {
+    void configuracionService.syncFromServer();
+  }, [currentUser?.usuarioId]);
+
   const handleUpdateUser = (updatedUser: AuthUser) => {
     setCurrentUser(updatedUser);
   };

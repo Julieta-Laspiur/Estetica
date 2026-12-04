@@ -18,18 +18,23 @@ public static class DbSeeder
 
         try
         {
-            // 0. Asegurar columnas de Productos si no existen
+            // 0. Asegurar columnas opcionales y tabla de Configuración Global si no existen
             try
             {
                 await context.Database.ExecuteSqlRawAsync(
                     "ALTER TABLE \"Productos\" ADD COLUMN IF NOT EXISTS \"ParaQueSirve\" text; " +
                     "ALTER TABLE \"Productos\" ADD COLUMN IF NOT EXISTS \"ImagenUrl\" text; " +
                     "ALTER TABLE \"Servicios\" ADD COLUMN IF NOT EXISTS \"ParaQueSirve\" text; " +
-                    "ALTER TABLE \"Servicios\" ADD COLUMN IF NOT EXISTS \"ImagenUrl\" text;");
+                    "ALTER TABLE \"Servicios\" ADD COLUMN IF NOT EXISTS \"ImagenUrl\" text; " +
+                    "CREATE TABLE IF NOT EXISTS \"ConfiguracionesSistema\" (" +
+                    "\"ConfiguracionId\" integer PRIMARY KEY, " +
+                    "\"DatosJson\" text NOT NULL, " +
+                    "\"UltimaActualizacion\" timestamp with time zone NOT NULL, " +
+                    "\"ActualizadoPor\" text NOT NULL);");
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "Aviso de inicialización de columnas opcionales en Productos y Servicios.");
+                logger.LogWarning(ex, "Aviso de inicialización de esquema opcional (Productos, Servicios y ConfiguracionesSistema).");
             }
 
             // 1. Tipos de Piel

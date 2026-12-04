@@ -1,5 +1,6 @@
 // Servicio de Configuración General del Centro Estético
-// Persiste en localStorage y emite eventos para sincronización en tiempo real
+// Sincroniza con el Backend (PostgreSQL / Neon) y usa localStorage como caché local rápida
+import { configuracionApi } from './api';
 
 export interface ConfiguracionGeneral {
   // 1. Identidad y Datos del Centro
@@ -262,36 +263,90 @@ export const CONFIGURACION_DEFAULT: ConfiguracionGeneral = {
 const STORAGE_KEY = 'estetica_config_general';
 export const EVENTO_CONFIG_ACTUALIZADA = 'estetica_config_changed';
 
+const normalizarConfiguracion = (parsed: Record<string, any>): ConfiguracionGeneral => ({
+  ...CONFIGURACION_DEFAULT,
+  ...parsed,
+  tipografiaLogo: parsed.tipografiaLogo || 'cormorant',
+  logoRectangularUrl: parsed.logoRectangularUrl || parsed.logoUrl || '',
+  logoRedondoUrl: typeof parsed.logoRedondoUrl === 'string' ? parsed.logoRedondoUrl : '',
+  bannerPromocional: {
+    ...CONFIGURACION_DEFAULT.bannerPromocional,
+    ...(parsed.bannerPromocional || {}),
+  },
+  bannerHero: {
+    ...CONFIGURACION_DEFAULT.bannerHero,
+    ...(parsed.bannerHero || {}),
+  },
+  mensajeHeroBienvenida: {
+    ...CONFIGURACION_DEFAULT.mensajeHeroBienvenida,
+    ...(parsed.mensajeHeroBienvenida || {}),
+  },
+});
+
+const persistirEnCacheLocal = (configCompleta: ConfiguracionGeneral) => {
+  const jsonString = JSON.stringify(configCompleta);
+  try {
+    localStorage.setItem(STORAGE_KEY, jsonString);
+  } catch (e) {
+    console.warn('No se pudo guardar directamente en localStorage (posible exceso de cuota). Reintentando limpieza...', e);
+    try {
+      const clavesTemporales = ['estetica_turnos_cache', 'estetica_temp', 'estetica_debug'];
+      clavesTemporales.forEach(k => {
+        try { localStorage.removeItem(k); } catch {}
+      });
+      localStorage.setItem(STORAGE_KEY, jsonString);
+    } catch (e2) {
+      console.warn('Fallo al escribir en localStorage tras limpieza. Guardando en sessionStorage como respaldo:', e2);
+      try {
+        sessionStorage.setItem(STORAGE_KEY, jsonString);
+      } catch (e3) {
+        console.error('Error crítico al persistir configuración:', e3);
+      }
+    }
+  }
+
+  try {
+    window.dispatchEvent(
+      new CustomEvent(EVENTO_CONFIG_ACTUALIZADA, { detail: configCompleta })
+    );
+  } catch {}
+};
+
 export const configuracionService = {
   get: (): ConfiguracionGeneral => {
     try {
       const stored = localStorage.getItem(STORAGE_KEY) || sessionStorage.getItem(STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        return {
-          ...CONFIGURACION_DEFAULT,
-          ...parsed,
-          tipografiaLogo: parsed.tipografiaLogo || 'cormorant',
-          logoRectangularUrl: parsed.logoRectangularUrl || parsed.logoUrl || '',
-          logoRedondoUrl: typeof parsed.logoRedondoUrl === 'string' ? parsed.logoRedondoUrl : '',
-          bannerPromocional: {
-            ...CONFIGURACION_DEFAULT.bannerPromocional,
-            ...(parsed.bannerPromocional || {}),
-          },
-          bannerHero: {
-            ...CONFIGURACION_DEFAULT.bannerHero,
-            ...(parsed.bannerHero || {}),
-          },
-          mensajeHeroBienvenida: {
-            ...CONFIGURACION_DEFAULT.mensajeHeroBienvenida,
-            ...(parsed.mensajeHeroBienvenida || {}),
-          },
-        };
+        return normalizarConfiguracion(parsed);
       }
     } catch (e) {
       console.warn('Error leyendo configuración general:', e);
     }
     return { ...CONFIGURACION_DEFAULT };
+  },
+
+  /**
+   * Descarga la configuración global desde PostgreSQL (Neon) vía API y actualiza la caché local
+   * y todos los componentes suscritos (Navbar, AuthPage, Inicio, Sidebar).
+   */
+  syncFromServer: async (): Promise<{ existeEnServidor: boolean; config: ConfiguracionGeneral }> => {
+    try {
+      const res = await configuracionApi.get();
+      if (res && res.existeEnServidor && res.datos) {
+        const merged = normalizarConfiguracion({
+          ...res.datos,
+          ultimaActualizacion: res.ultimaActualizacion || res.datos.ultimaActualizacion,
+          actualizadoPor: res.actualizadoPor || res.datos.actualizadoPor,
+        });
+        persistirEnCacheLocal(merged);
+        return { existeEnServidor: true, config: merged };
+      }
+      return { existeEnServidor: false, config: configuracionService.get() };
+    } catch (e) {
+      console.warn('No se pudo sincronizar la configuración desde el servidor (usando caché local):', e);
+      return { existeEnServidor: false, config: configuracionService.get() };
+    }
   },
 
   save: (nuevaConfig: ConfiguracionGeneral, usuarioNombre: string = 'Administrador'): ConfiguracionGeneral => {
@@ -300,37 +355,30 @@ export const configuracionService = {
       ultimaActualizacion: new Date().toISOString(),
       actualizadoPor: usuarioNombre,
     };
-    const jsonString = JSON.stringify(configCompleta);
-
-    try {
-      localStorage.setItem(STORAGE_KEY, jsonString);
-    } catch (e) {
-      console.warn('No se pudo guardar directamente en localStorage (posible exceso de cuota). Reintentando limpieza...', e);
-      try {
-        // Limpiar cachés temporales si existen
-        const clavesTemporales = ['estetica_turnos_cache', 'estetica_temp', 'estetica_debug'];
-        clavesTemporales.forEach(k => {
-          try { localStorage.removeItem(k); } catch {}
-        });
-        localStorage.setItem(STORAGE_KEY, jsonString);
-      } catch (e2) {
-        console.warn('Fallo al escribir en localStorage tras limpieza. Guardando en sessionStorage como respaldo:', e2);
-        try {
-          sessionStorage.setItem(STORAGE_KEY, jsonString);
-        } catch (e3) {
-          console.error('Error crítico al persistir configuración:', e3);
-        }
-      }
-    }
-
-    // Siempre emitir evento global para que la Navbar y toda la web reaccionen de inmediato
-    try {
-      window.dispatchEvent(
-        new CustomEvent(EVENTO_CONFIG_ACTUALIZADA, { detail: configCompleta })
-      );
-    } catch {}
-
+    persistirEnCacheLocal(configCompleta);
     return configCompleta;
+  },
+
+  /**
+   * Guarda localmente (actualización instantánea) y persiste en PostgreSQL (Neon)
+   * para que los cambios (logos, textos, banners, horarios) se reflejen en todos los dispositivos.
+   */
+  saveAsync: async (
+    nuevaConfig: ConfiguracionGeneral,
+    usuarioNombre: string = 'Administrador'
+  ): Promise<{ config: ConfiguracionGeneral; sincronizadoServidor: boolean; error?: string }> => {
+    const configCompleta = configuracionService.save(nuevaConfig, usuarioNombre);
+    try {
+      await configuracionApi.guardar(configCompleta, usuarioNombre);
+      return { config: configCompleta, sincronizadoServidor: true };
+    } catch (err: any) {
+      console.error('Error guardando configuración en el servidor:', err);
+      return {
+        config: configCompleta,
+        sincronizadoServidor: false,
+        error: err?.message || 'No se pudo conectar con el servidor.',
+      };
+    }
   },
 
   reset: (usuarioNombre: string = 'Administrador'): ConfiguracionGeneral => {
@@ -339,6 +387,19 @@ export const configuracionService = {
     } catch {}
     const configRestaurada = configuracionService.save({ ...CONFIGURACION_DEFAULT }, usuarioNombre);
     return configRestaurada;
+  },
+
+  resetAsync: async (
+    usuarioNombre: string = 'Administrador'
+  ): Promise<{ config: ConfiguracionGeneral; sincronizadoServidor: boolean }> => {
+    const configRestaurada = configuracionService.reset(usuarioNombre);
+    try {
+      await configuracionApi.restaurar();
+      return { config: configRestaurada, sincronizadoServidor: true };
+    } catch (err) {
+      console.error('Error restaurando configuración en el servidor:', err);
+      return { config: configRestaurada, sincronizadoServidor: false };
+    }
   },
 
   exportarBackupJson: (): void => {

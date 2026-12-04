@@ -159,6 +159,15 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
 
   useEffect(() => {
     setConfig(configuracionService.get());
+    let mounted = true;
+    configuracionService.syncFromServer().then(res => {
+      if (mounted && res.existeEnServidor) {
+        setConfig(res.config);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const mostrarFeedback = (msg: string) => {
@@ -216,40 +225,48 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
     }
   };
 
-  // Guardado inmediato y sincronizado para acciones directas (presets, uploads, borrar logo)
-  const guardarCambiosInmediatos = (cambiosParciales: Partial<ConfiguracionGeneral>, mensaje?: string) => {
+  // Guardado inmediato y sincronizado en servidor para acciones directas (presets, uploads, borrar logo)
+  const guardarCambiosInmediatos = async (cambiosParciales: Partial<ConfiguracionGeneral>, mensaje?: string) => {
     const nuevaConfig: ConfiguracionGeneral = {
       ...config,
       ...cambiosParciales,
     };
     setConfig(nuevaConfig);
     const usuario = currentUser ? `${currentUser.nombre} ${currentUser.apellido || ''}`.trim() : 'Administrador';
-    configuracionService.save(nuevaConfig, usuario);
-    if (mensaje) {
-      mostrarFeedback(mensaje);
+    const resultado = await configuracionService.saveAsync(nuevaConfig, usuario);
+    if (resultado.sincronizadoServidor) {
+      if (mensaje) mostrarFeedback(mensaje);
+    } else {
+      mostrarFeedback(`⚠️ Guardado localmente, pero no se pudo sincronizar con el servidor (${resultado.error || 'reintentá Guardar Cambios'}).`);
     }
   };
 
-  const handleGuardar = (e?: React.FormEvent) => {
+  const handleGuardar = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setGuardando(true);
     const usuario = currentUser ? `${currentUser.nombre} ${currentUser.apellido || ''}`.trim() : 'Administrador';
-    const guardada = configuracionService.save(config, usuario);
-    setConfig(guardada);
-    setTimeout(() => {
-      setGuardando(false);
-      mostrarFeedback('¡Configuración general guardada exitosamente y sincronizada en vivo!');
-    }, 300);
+    const resultado = await configuracionService.saveAsync(config, usuario);
+    setConfig(resultado.config);
+    setGuardando(false);
+    if (resultado.sincronizadoServidor) {
+      mostrarFeedback('¡Configuración guardada en la base de datos y sincronizada para todos los dispositivos!');
+    } else {
+      mostrarFeedback(`⚠️ Se guardó en este navegador, pero falló el envío al servidor: ${resultado.error || 'verificá tu sesión de Administrador'}.`);
+    }
   };
 
-  const handleRestaurar = () => {
-    if (!window.confirm('¿Confirmás que querés restablecer todos los valores de configuración a los recomendados por defecto?\n\nEsta acción reiniciará horarios, políticas, pasarelas, logos y el banner web.')) {
+  const handleRestaurar = async () => {
+    if (!window.confirm('¿Confirmás que querés restablecer todos los valores de configuración a los recomendados por defecto?\n\nEsta acción reiniciará horarios, políticas, pasarelas, logos y el banner web en todos los dispositivos.')) {
       return;
     }
     const usuario = currentUser ? `${currentUser.nombre} ${currentUser.apellido || ''}`.trim() : 'Administrador';
-    const res = configuracionService.reset(usuario);
-    setConfig(res);
-    mostrarFeedback('Se han restaurado los valores recomendados por defecto.');
+    const resultado = await configuracionService.resetAsync(usuario);
+    setConfig(resultado.config);
+    mostrarFeedback(
+      resultado.sincronizadoServidor
+        ? 'Se han restaurado los valores recomendados por defecto en todos los dispositivos.'
+        : 'Valores restaurados localmente (no se pudo limpiar en el servidor).'
+    );
   };
 
   const handleExportarBackup = () => {

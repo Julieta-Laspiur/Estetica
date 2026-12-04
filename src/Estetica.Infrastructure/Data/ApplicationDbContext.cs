@@ -32,6 +32,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<Fidelizacion> Fidelizaciones => Set<Fidelizacion>();
     public DbSet<Notificacion> Notificaciones => Set<Notificacion>();
     public DbSet<ConversacionIA> ConversacionesIA => Set<ConversacionIA>();
+    public DbSet<ConfiguracionSistema> ConfiguracionesSistema => Set<ConfiguracionSistema>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -65,6 +66,11 @@ public class ApplicationDbContext : DbContext
         modelBuilder.Entity<Fidelizacion>().HasKey(f => f.FidelizacionId);
         modelBuilder.Entity<Notificacion>().HasKey(n => n.NotificacionId);
         modelBuilder.Entity<ConversacionIA>().HasKey(c => c.ConversacionId);
+        modelBuilder.Entity<ConfiguracionSistema>(entity =>
+        {
+            entity.HasKey(c => c.ConfiguracionId);
+            entity.Property(c => c.ConfiguracionId).ValueGeneratedNever();
+        });
 
         // Claves primarias compuestas
         modelBuilder.Entity<TurnoServicio>()

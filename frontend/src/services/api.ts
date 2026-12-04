@@ -869,4 +869,29 @@ export const ordenesApi = {
   },
 };
 
+// 10. Módulo de Configuración Global del Sitio (Branding, Logos, Banners, Horarios)
+export interface ConfiguracionServidorDto {
+  existeEnServidor: boolean;
+  datos: Record<string, any> | null;
+  ultimaActualizacion?: string | null;
+  actualizadoPor?: string | null;
+}
+
+export const configuracionApi = {
+  get: (): Promise<ConfiguracionServidorDto> => {
+    return request<ConfiguracionServidorDto>('/configuracion');
+  },
+  guardar: (datos: Record<string, any>, actualizadoPor?: string): Promise<ConfiguracionServidorDto> => {
+    return request<ConfiguracionServidorDto>('/configuracion', {
+      method: 'PUT',
+      body: JSON.stringify({ datos, actualizadoPor }),
+    });
+  },
+  restaurar: (): Promise<null> => {
+    return request<null>('/configuracion', {
+      method: 'DELETE',
+    });
+  },
+};
+
 
