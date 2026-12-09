@@ -75,15 +75,17 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
         }
 
         QrToken qrToken;
+        bool recienGenerado = false;
 
-        // Reutilizar si ya existe uno activo (no usado y no expirado en sus 5 minutos)
+        // Reutilizar si ya existe uno activo (no usado y no expirado)
         if (pagoConQr.QrToken != null && !pagoConQr.QrToken.Usado && pagoConQr.QrToken.FechaExpiracion > DateTime.UtcNow)
         {
             qrToken = pagoConQr.QrToken;
         }
         else
         {
-            // Generar nuevo token con expiración estricta de 5 minutos
+            recienGenerado = true;
+            // Generar nuevo token dinámico con validez de 15 minutos
             var tokenData = $"FID:{pagoConQr.PagoId}:{pagoConQr.ReferenciaExterna}:{Guid.NewGuid():N}";
             var tokenBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(tokenData));
 
@@ -91,7 +93,7 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
             {
                 pagoConQr.QrToken.TokenBase64 = tokenBase64;
                 pagoConQr.QrToken.FechaCreacion = DateTime.UtcNow;
-                pagoConQr.QrToken.FechaExpiracion = DateTime.UtcNow.AddMinutes(5);
+                pagoConQr.QrToken.FechaExpiracion = DateTime.UtcNow.AddMinutes(15);
                 pagoConQr.QrToken.Usado = false;
                 qrToken = pagoConQr.QrToken;
                 _unitOfWork.QrTokens.Update(qrToken);
@@ -103,7 +105,7 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
                     PagoId = pagoConQr.PagoId,
                     TokenBase64 = tokenBase64,
                     FechaCreacion = DateTime.UtcNow,
-                    FechaExpiracion = DateTime.UtcNow.AddMinutes(5),
+                    FechaExpiracion = DateTime.UtcNow.AddMinutes(15),
                     Usado = false
                 };
                 pagoConQr.QrToken = qrToken;
@@ -120,15 +122,50 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
             ? $"{turno.Usuario.Nombre} {turno.Usuario.Apellido}".Trim()
             : "Cliente";
 
+        var profesionalNombre = turno.Profesional?.Usuario != null
+            ? $"{turno.Profesional.Usuario.Nombre} {turno.Profesional.Usuario.Apellido}".Trim()
+            : "Profesional";
+
         var servicioNombre = turno.TurnoServicios.FirstOrDefault()?.Servicio?.Nombre ?? "Tratamiento Estético";
+
+        // Notificar a Administradores y al Cliente cuando se habilita el QR por primera vez
+        if (recienGenerado)
+        {
+            var admins = await _unitOfWork.Usuarios.GetByRolAsync(RolUsuario.Administrador, cancellationToken);
+            foreach (var admin in admins.Where(a => a.Activo))
+            {
+                await _unitOfWork.Notificaciones.AddAsync(new Notificacion
+                {
+                    UsuarioId = admin.UsuarioId,
+                    Mensaje = $"QR de fidelización habilitado para {clienteNombre} ({servicioNombre} - Turno #{turno.TurnoId}). Escaneá el código desde su perfil para acreditar su corazón.",
+                    Tipo = TipoNotificacion.Promocion,
+                    Leida = false,
+                    Fecha = DateTime.UtcNow
+                }, cancellationToken);
+            }
+
+            await _unitOfWork.Notificaciones.AddAsync(new Notificacion
+            {
+                UsuarioId = turno.UsuarioId,
+                Mensaje = $"¡Tu código QR de fidelización para {servicioNombre} ya está habilitado! Abrí 'Mi Tarjeta' y mostralo en recepción para sumar tu corazón.",
+                Tipo = TipoNotificacion.Promocion,
+                Leida = false,
+                Fecha = DateTime.UtcNow
+            }, cancellationToken);
+
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
 
         return new QrFidelizacionDto
         {
             QrTokenId = qrToken.QrTokenId,
             PagoId = qrToken.PagoId,
             TurnoId = turno.TurnoId,
+            ClienteId = turno.UsuarioId,
             ClienteNombre = clienteNombre,
             ServicioNombre = servicioNombre,
+            ProfesionalNombre = profesionalNombre,
+            FechaTurno = turno.FechaHoraInicio,
             Token = qrToken.TokenBase64,
             QrSvg = qrSvg,
             QrImageDataUri = qrPngDataUri,

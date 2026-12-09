@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { LayoutDashboard, Calendar, Users, UserCheck, Scissors, ShoppingBag, Gift, Settings, Store, LogOut, Shield, Wallet, PackageCheck, X } from 'lucide-react';
-import type { AuthUser } from '../../services/api';
+import { fidelizacionApi, type AuthUser } from '../../services/api';
 import { configuracionService, EVENTO_CONFIG_ACTUALIZADA, type ConfiguracionGeneral } from '../../services/configuracionService';
 import { lealtadService, EVENTO_QR_SOLICITUD_CREADA, EVENTO_ESTAMPITA_ACREDITADA } from '../../services/lealtadService';
 
@@ -40,17 +40,36 @@ export function Sidebar({
     return () => window.removeEventListener(EVENTO_CONFIG_ACTUALIZADA, handler);
   }, []);
 
-  // Escuchar solicitudes de QR en tiempo real para alertar al admin
+  // Escuchar solicitudes de QR en tiempo real (servidor PostgreSQL + eventos locales) para alertar al admin
   useEffect(() => {
-    const actualizarPendientes = () => {
-      setQrsPendientes(lealtadService.getPendientes().length);
+    let mounted = true;
+    const actualizarPendientes = async () => {
+      try {
+        const qrsApi = await fidelizacionApi.getQrsPendientes();
+        if (mounted && Array.isArray(qrsApi)) {
+          setQrsPendientes(Math.max(qrsApi.length, lealtadService.getPendientes().length));
+          return;
+        }
+      } catch {}
+      if (mounted) {
+        setQrsPendientes(lealtadService.getPendientes().length);
+      }
     };
+
+    void actualizarPendientes();
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void actualizarPendientes();
+      }
+    }, 15000);
 
     window.addEventListener(EVENTO_QR_SOLICITUD_CREADA, actualizarPendientes);
     window.addEventListener(EVENTO_ESTAMPITA_ACREDITADA, actualizarPendientes);
     window.addEventListener('estetica_qr_solicitud_actualizada', actualizarPendientes);
 
     return () => {
+      mounted = false;
+      clearInterval(interval);
       window.removeEventListener(EVENTO_QR_SOLICITUD_CREADA, actualizarPendientes);
       window.removeEventListener(EVENTO_ESTAMPITA_ACREDITADA, actualizarPendientes);
       window.removeEventListener('estetica_qr_solicitud_actualizada', actualizarPendientes);

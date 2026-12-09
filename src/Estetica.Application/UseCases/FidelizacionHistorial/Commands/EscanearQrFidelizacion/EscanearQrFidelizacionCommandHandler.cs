@@ -41,7 +41,7 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
         if (DateTime.UtcNow > qrToken.FechaExpiracion)
         {
             throw new BusinessRuleException(
-                $"El código QR ha expirado. Su validez es de 5 minutos desde la emisión (Expiró a las {qrToken.FechaExpiracion:HH:mm:ss} UTC).");
+                $"El código QR ha expirado. Pedile al profesional que lo habilite nuevamente (Expiró a las {qrToken.FechaExpiracion:HH:mm:ss} UTC).");
         }
 
         // Determinar a qué usuario corresponde la estampita:

@@ -7,9 +7,11 @@ using Estetica.Application.UseCases.FidelizacionHistorial.Commands.GenerarQrTurn
 using Estetica.Application.UseCases.FidelizacionHistorial.Commands.RegistrarHistorialTratamiento;
 using Estetica.Application.UseCases.FidelizacionHistorial.DTOs;
 using Estetica.Application.UseCases.FidelizacionHistorial.Queries.GetMiTarjetaFidelizacion;
+using Estetica.Infrastructure.Data;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Estetica.Api.Controllers;
 
@@ -20,11 +22,19 @@ public class FidelizacionController : ControllerBase
 {
     private readonly IMediator _mediator;
     private readonly ICurrentUserService _currentUserService;
+    private readonly ApplicationDbContext _context;
+    private readonly IQrCodeGeneratorService _qrCodeGeneratorService;
 
-    public FidelizacionController(IMediator mediator, ICurrentUserService currentUserService)
+    public FidelizacionController(
+        IMediator mediator,
+        ICurrentUserService currentUserService,
+        ApplicationDbContext context,
+        IQrCodeGeneratorService qrCodeGeneratorService)
     {
         _mediator = mediator;
         _currentUserService = currentUserService;
+        _context = context;
+        _qrCodeGeneratorService = qrCodeGeneratorService;
     }
 
     /// <summary>
@@ -62,7 +72,7 @@ public class FidelizacionController : ControllerBase
 
     /// <summary>
     /// Habilita el código QR dinámico de estampita tras finalizar la atención del cliente en un turno.
-    /// Marca el turno como Completado y expone el QR para que el administrador lo escanee y acredite la estampita.
+    /// El QR queda disponible en el perfil del cliente (Mis Tarjetas de Fidelidad) para que la administradora lo escanee.
     /// </summary>
     [Authorize(Roles = "Administrador,Recepcionista,Profesional")]
     [HttpPost("turno/{turnoId:int}/qr")]
@@ -70,6 +80,131 @@ public class FidelizacionController : ControllerBase
     {
         var qrDto = await _mediator.Send(new GenerarQrTurnoCommand(turnoId));
         return Ok(qrDto);
+    }
+
+    /// <summary>
+    /// Devuelve los códigos QR de fidelización activos (pendientes de escaneo y vigentes) del cliente autenticado,
+    /// para mostrarlos en su sección de Tarjetas de Fidelidad y que la administradora los escanee.
+    /// </summary>
+    [HttpGet("mis-qrs-activos")]
+    public async Task<ActionResult<IReadOnlyList<QrFidelizacionDto>>> GetMisQrsActivos(CancellationToken cancellationToken)
+    {
+        if (!_currentUserService.UsuarioId.HasValue)
+        {
+            return Ok(Array.Empty<QrFidelizacionDto>());
+        }
+
+        var userId = _currentUserService.UsuarioId.Value;
+        var ahora = DateTime.UtcNow;
+
+        var tokens = await _context.QrTokens
+            .AsNoTracking()
+            .Include(q => q.Pago)
+                .ThenInclude(p => p.Turno!)
+                    .ThenInclude(t => t.Usuario)
+            .Include(q => q.Pago)
+                .ThenInclude(p => p.Turno!)
+                    .ThenInclude(t => t.Profesional!)
+                        .ThenInclude(pr => pr.Usuario)
+            .Include(q => q.Pago)
+                .ThenInclude(p => p.Turno!)
+                    .ThenInclude(t => t.TurnoServicios)
+                        .ThenInclude(ts => ts.Servicio)
+            .Where(q => !q.Usado
+                        && q.FechaExpiracion > ahora
+                        && q.Pago.Turno != null
+                        && q.Pago.Turno.UsuarioId == userId)
+            .OrderByDescending(q => q.FechaCreacion)
+            .ToListAsync(cancellationToken);
+
+        var resultado = tokens.Select(q =>
+        {
+            var turno = q.Pago.Turno!;
+            var clienteNombre = turno.Usuario != null
+                ? $"{turno.Usuario.Nombre} {turno.Usuario.Apellido}".Trim()
+                : "Cliente";
+            var profesionalNombre = turno.Profesional?.Usuario != null
+                ? $"{turno.Profesional.Usuario.Nombre} {turno.Profesional.Usuario.Apellido}".Trim()
+                : "Profesional";
+            var servicioNombre = turno.TurnoServicios.FirstOrDefault()?.Servicio?.Nombre ?? "Tratamiento Estético";
+
+            return new QrFidelizacionDto
+            {
+                QrTokenId = q.QrTokenId,
+                PagoId = q.PagoId,
+                TurnoId = turno.TurnoId,
+                ClienteId = turno.UsuarioId,
+                ClienteNombre = clienteNombre,
+                ServicioNombre = servicioNombre,
+                ProfesionalNombre = profesionalNombre,
+                FechaTurno = turno.FechaHoraInicio,
+                Token = q.TokenBase64,
+                QrSvg = _qrCodeGeneratorService.GenerarQrSvg(q.TokenBase64),
+                QrImageDataUri = _qrCodeGeneratorService.GenerarQrPngDataUri(q.TokenBase64),
+                FechaCreacion = q.FechaCreacion,
+                FechaExpiracion = q.FechaExpiracion
+            };
+        }).ToList();
+
+        return Ok(resultado);
+    }
+
+    /// <summary>
+    /// Lista los QRs de fidelización habilitados por profesionales que están pendientes de ser escaneados por Administración.
+    /// </summary>
+    [Authorize(Roles = "Administrador,Recepcionista,Profesional")]
+    [HttpGet("qrs-pendientes")]
+    public async Task<ActionResult<IReadOnlyList<QrFidelizacionDto>>> GetQrsPendientes(CancellationToken cancellationToken)
+    {
+        var ahora = DateTime.UtcNow;
+
+        var tokens = await _context.QrTokens
+            .AsNoTracking()
+            .Include(q => q.Pago)
+                .ThenInclude(p => p.Turno!)
+                    .ThenInclude(t => t.Usuario)
+            .Include(q => q.Pago)
+                .ThenInclude(p => p.Turno!)
+                    .ThenInclude(t => t.Profesional!)
+                        .ThenInclude(pr => pr.Usuario)
+            .Include(q => q.Pago)
+                .ThenInclude(p => p.Turno!)
+                    .ThenInclude(t => t.TurnoServicios)
+                        .ThenInclude(ts => ts.Servicio)
+            .Where(q => !q.Usado
+                        && q.FechaExpiracion > ahora
+                        && q.Pago.Turno != null)
+            .OrderByDescending(q => q.FechaCreacion)
+            .ToListAsync(cancellationToken);
+
+        var resultado = tokens.Select(q =>
+        {
+            var turno = q.Pago.Turno!;
+            var clienteNombre = turno.Usuario != null
+                ? $"{turno.Usuario.Nombre} {turno.Usuario.Apellido}".Trim()
+                : "Cliente";
+            var profesionalNombre = turno.Profesional?.Usuario != null
+                ? $"{turno.Profesional.Usuario.Nombre} {turno.Profesional.Usuario.Apellido}".Trim()
+                : "Profesional";
+            var servicioNombre = turno.TurnoServicios.FirstOrDefault()?.Servicio?.Nombre ?? "Tratamiento Estético";
+
+            return new QrFidelizacionDto
+            {
+                QrTokenId = q.QrTokenId,
+                PagoId = q.PagoId,
+                TurnoId = turno.TurnoId,
+                ClienteId = turno.UsuarioId,
+                ClienteNombre = clienteNombre,
+                ServicioNombre = servicioNombre,
+                ProfesionalNombre = profesionalNombre,
+                FechaTurno = turno.FechaHoraInicio,
+                Token = q.TokenBase64,
+                FechaCreacion = q.FechaCreacion,
+                FechaExpiracion = q.FechaExpiracion
+            };
+        }).ToList();
+
+        return Ok(resultado);
     }
 
     /// <summary>

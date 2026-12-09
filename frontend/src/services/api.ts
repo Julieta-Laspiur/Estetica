@@ -580,8 +580,11 @@ export interface QrFidelizacionDto {
   qrTokenId: number;
   pagoId: number;
   turnoId?: number;
+  clienteId?: number;
   clienteNombre?: string;
   servicioNombre?: string;
+  profesionalNombre?: string;
+  fechaTurno?: string;
   token: string;
   qrSvg: string;
   qrImageDataUri: string;
@@ -620,6 +623,14 @@ export const fidelizacionApi = {
     return request<QrFidelizacionDto>(`/fidelizacion/turno/${turnoId}/qr`, {
       method: 'POST',
     });
+  },
+
+  getMisQrsActivos: (): Promise<QrFidelizacionDto[]> => {
+    return request<QrFidelizacionDto[]>('/fidelizacion/mis-qrs-activos');
+  },
+
+  getQrsPendientes: (): Promise<QrFidelizacionDto[]> => {
+    return request<QrFidelizacionDto[]>('/fidelizacion/qrs-pendientes');
   },
 
   escanearQr: (token: string): Promise<ResultadoEscaneoQrDto> => {

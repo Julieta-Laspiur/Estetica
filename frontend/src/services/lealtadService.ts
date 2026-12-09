@@ -141,25 +141,6 @@ export const TIPOS_TARJETAS_PREDETERMINADOS: TipoTarjetaMembresia[] = [
 // Tarjetas iniciales vacías: cada cliente solo genera progreso al usar servicios o acreditar estampitas reales
 const TARJETAS_INICIALES: Record<number, TarjetaClienteLocal> = {};
 
-// Solicitud inicial de demostración (pendiente para que el admin la vea de inmediato si entra)
-const SOLICITUD_INICIAL_DEMO: SolicitudEstampitaQr = {
-  id: 'SOL-DEMO-01',
-  codigoQr: 'ESTETICA-QR-201-CARLA',
-  turnoId: 201,
-  clienteId: 101,
-  clienteNombre: 'Carla Gómez',
-  clienteEmail: 'carla.gomez@gmail.com',
-  clienteTelefono: '+54 9 11 5566-7788',
-  profesionalId: 1,
-  profesionalNombre: 'María González',
-  servicioNombre: 'Limpieza Facial Profunda',
-  fechaTurno: new Date().toISOString().split('T')[0],
-  horaTurno: '10:00',
-  fechaHoraSolicitud: 'Hace 5 min',
-  estado: 'pendiente',
-  tarjetaTipoIdAsignada: 'card-facial',
-};
-
 export interface TarjetaActivaCliente {
   tipo: TipoTarjetaMembresia;
   estampitasActuales: number;
@@ -400,11 +381,13 @@ export const lealtadService = {
   /**
    * Calcula las tarjetas de fidelidad activas EXCLUSIVAMENTE a partir de los turnos reales del cliente
    * (más cualquier estampita ya acreditada por QR/mostrador). Nunca muestra tarjetas de servicios no utilizados.
+   * Si un turno tiene un QR pendiente de escaneo (turnoIdsConQrPendiente), activa la tarjeta pero no suma el corazón hasta que Administración escanee el QR.
    */
   calcularTarjetasActivasDesdeTurnos: (
     turnos: TurnoParaFidelidad[],
     tiposActivos: TipoTarjetaMembresia[],
-    tarjetaLocal?: TarjetaClienteLocal
+    tarjetaLocal?: TarjetaClienteLocal,
+    turnoIdsConQrPendiente?: Set<number>
   ): TarjetaActivaCliente[] => {
     const mapa = new Map<string, TarjetaActivaCliente>();
 
@@ -429,7 +412,8 @@ export const lealtadService = {
       const servicios = turno.servicios && turno.servicios.length > 0 ? turno.servicios : [];
       if (servicios.length === 0) continue;
 
-      const completado = esEstadoTurnoCompletado(turno.estado);
+      const tieneQrPendiente = turnoIdsConQrPendiente?.has(turno.turnoId) ?? false;
+      const completado = esEstadoTurnoCompletado(turno.estado) && !tieneQrPendiente;
 
       // Si un turno incluye múltiples servicios de la misma categoría, cuenta 1 visita por tarjeta en ese turno
       const tarjetasTocadasEnEsteTurno = new Set<string>();
@@ -497,13 +481,16 @@ export const lealtadService = {
     try {
       const stored = localStorage.getItem(STORAGE_KEY_SOLICITUDES);
       if (stored) {
-        return JSON.parse(stored);
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) {
+          // Filtrar solicitud demo obsoleta si quedó guardada en navegadores previos
+          return parsed.filter((s: SolicitudEstampitaQr) => s.id !== 'SOL-DEMO-01');
+        }
       }
     } catch (e) {
       console.warn('Error leyendo solicitudes de QR de lealtad:', e);
     }
-    localStorage.setItem(STORAGE_KEY_SOLICITUDES, JSON.stringify([SOLICITUD_INICIAL_DEMO]));
-    return [SOLICITUD_INICIAL_DEMO];
+    return [];
   },
 
   getPendientes: (): SolicitudEstampitaQr[] => {
@@ -523,13 +510,14 @@ export const lealtadService = {
     fechaTurno: string;
     horaTurno: string;
     tarjetaTipoId?: string;
+    codigoQrOverride?: string;
   }): SolicitudEstampitaQr => {
     const solicitudes = lealtadService.getSolicitudes();
 
     const existente = solicitudes.find(
       s => s.turnoId === datos.turnoId && s.estado === 'pendiente'
     );
-    if (existente) {
+    if (existente && !datos.codigoQrOverride) {
       return existente;
     }
 
@@ -539,9 +527,9 @@ export const lealtadService = {
 
     const timestamp = Date.now();
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const codigoQr = `ESTETICA-QR-TURNO-${datos.turnoId}-${randomSuffix}`;
+    const codigoQr = datos.codigoQrOverride || `ESTETICA-QR-TURNO-${datos.turnoId}-${randomSuffix}`;
     const nueva: SolicitudEstampitaQr = {
-      id: `SOL-${timestamp}`,
+      id: existente?.id || `SOL-${timestamp}`,
       codigoQr,
       turnoId: datos.turnoId,
       clienteId: datos.clienteId || 101,
@@ -558,7 +546,8 @@ export const lealtadService = {
       tarjetaTipoIdAsignada: tipoTarjeta?.id || 'card-facial',
     };
 
-    const actualizadas = [nueva, ...solicitudes];
+    const sinAnterior = solicitudes.filter(s => !(s.turnoId === datos.turnoId && s.estado === 'pendiente'));
+    const actualizadas = [nueva, ...sinAnterior];
     try {
       localStorage.setItem(STORAGE_KEY_SOLICITUDES, JSON.stringify(actualizadas));
     } catch (e) {

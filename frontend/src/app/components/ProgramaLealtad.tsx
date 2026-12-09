@@ -84,7 +84,41 @@ export function ProgramaLealtad() {
   const cargarDatosLealtad = async () => {
     setLoading(true);
     try {
-      setSolicitudes(lealtadService.getSolicitudes());
+      const [solicitudesLocales, qrsPendientesApi] = await Promise.all([
+        Promise.resolve(lealtadService.getSolicitudes()),
+        fidelizacionApi.getQrsPendientes().catch(() => []),
+      ]);
+
+      // Convertir los QRs reales pendientes de PostgreSQL al formato de notificaciones de recepción
+      const desdeServidor: SolicitudEstampitaQr[] = (Array.isArray(qrsPendientesApi) ? qrsPendientesApi : []).map(qr => {
+        const fechaBase = qr.fechaTurno || qr.fechaCreacion || new Date().toISOString();
+        const fechaStr = fechaBase.includes('T') ? fechaBase.split('T')[0] : fechaBase;
+        const horaStr = fechaBase.includes('T') ? fechaBase.split('T')[1].slice(0, 5) : '00:00';
+        const tipoDeducido = lealtadService.determinarTipoTarjetaParaServicio(qr.servicioNombre || '');
+        return {
+          id: `QR-DB-${qr.qrTokenId}`,
+          codigoQr: qr.token,
+          turnoId: qr.turnoId || qr.pagoId,
+          clienteId: qr.clienteId || 0,
+          clienteNombre: qr.clienteNombre || 'Cliente',
+          profesionalId: 0,
+          profesionalNombre: qr.profesionalNombre || 'Profesional',
+          servicioNombre: qr.servicioNombre || 'Tratamiento Estético',
+          fechaTurno: fechaStr,
+          horaTurno: horaStr,
+          fechaHoraSolicitud: 'QR activo en perfil del cliente',
+          estado: 'pendiente',
+          tarjetaTipoIdAsignada: tipoDeducido.id,
+        };
+      });
+
+      // Combinar QRs reales del servidor (prioridad) con historial acreditado local sin duplicar turnos
+      const turnosEnServidor = new Set(desdeServidor.map(s => s.turnoId));
+      const localesFiltradas = solicitudesLocales.filter(
+        s => s.estado !== 'pendiente' || !turnosEnServidor.has(s.turnoId)
+      );
+
+      setSolicitudes([...desdeServidor, ...localesFiltradas]);
       setTiposTarjetas(lealtadService.getTiposTarjetas());
       const clientes: UsuarioDetalleDto[] = await usuariosApi.getClientes().catch(() => [
         { usuarioId: 101, nombre: 'Carla', apellido: 'Gómez', email: 'carla.gomez@gmail.com', telefono: '+54 9 11 5566-7788', rol: 'Cliente' as const, fechaRegistro: '2026-01-10', activo: true, bloqueado: false, intentosFallidos: 0 },
@@ -135,6 +169,13 @@ export function ProgramaLealtad() {
 
   useEffect(() => {
     cargarDatosLealtad();
+    // Refrescar notificaciones de QRs habilitados desde el servidor automáticamente cada 12 segundos
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void cargarDatosLealtad();
+      }
+    }, 12000);
+    return () => clearInterval(interval);
   }, []);
 
   // Escuchar eventos en vivo
@@ -223,44 +264,53 @@ export function ProgramaLealtad() {
   }, []);
 
   const procesarToken = async (token: string, tipoTarjetaIdOverride?: string) => {
-    if (!token) return;
+    if (!token || !token.trim()) return;
     setValidatingQr(true);
     setQrError(null);
     setResultadoEscaneo(null);
 
-    const resLocal = lealtadService.acreditarQr(token, 'Administradora', tipoTarjetaIdOverride);
-    if (resLocal.exito && resLocal.solicitud) {
-      setResultadoEscaneo({
-        exitoso: true,
-        mensaje: resLocal.mensaje,
-        clienteNombre: resLocal.solicitud.clienteNombre,
-        estampitasActuales: resLocal.estampitasActualesTarjeta || 1,
-        progreso: `${resLocal.estampitasActualesTarjeta || 1}/${resLocal.estampitasRequeridasTarjeta || 10}`,
-        cicloCompletado: resLocal.premioAlcanzado || false,
-        cuponGenerado: resLocal.premioAlcanzado
-          ? {
-              cuponId: 999,
-              codigo: `PREMIO-${resLocal.tipoTarjeta?.categoria.toUpperCase() || 'VIP'}-${Date.now().toString().slice(-4)}`,
-              descuento: resLocal.tipoTarjeta?.valorPremio || 100,
-              fechaExpiracion: '2026-12-31',
-              mensaje: `¡Premio desbloqueado! ${resLocal.tipoTarjeta?.recompensaTitulo || 'Recompensa de membresía'}.`
-            }
-          : undefined,
-      });
+    const tokenLimpio = token.trim();
+
+    // 1. Priorizar SIEMPRE la validación contra PostgreSQL (escanear el QR real que muestra el cliente en su pantalla)
+    try {
+      const res = await fidelizacionApi.escanearQr(tokenLimpio);
+      setResultadoEscaneo(res);
       setQrCode('');
-      setSolicitudes(lealtadService.getSolicitudes());
+
+      // Sincronizar también en almacenamiento local si existía la solicitud
+      try {
+        lealtadService.acreditarQr(tokenLimpio, 'Administradora', tipoTarjetaIdOverride);
+      } catch {}
+
       await cargarDatosLealtad();
       setValidatingQr(false);
       return;
-    }
-
-    try {
-      const res = await fidelizacionApi.escanearQr(token.trim());
-      setResultadoEscaneo(res);
-      setQrCode('');
-      await cargarDatosLealtad();
-    } catch (err: any) {
-      setQrError(resLocal.mensaje || err.message || 'Error al validar código QR.');
+    } catch (apiErr: any) {
+      // 2. Fallback local únicamente si es un token local sin registro en servidor
+      const resLocal = lealtadService.acreditarQr(tokenLimpio, 'Administradora', tipoTarjetaIdOverride);
+      if (resLocal.exito && resLocal.solicitud) {
+        setResultadoEscaneo({
+          exitoso: true,
+          mensaje: resLocal.mensaje,
+          clienteNombre: resLocal.solicitud.clienteNombre,
+          estampitasActuales: resLocal.estampitasActualesTarjeta || 1,
+          progreso: `${resLocal.estampitasActualesTarjeta || 1}/${resLocal.estampitasRequeridasTarjeta || 10}`,
+          cicloCompletado: resLocal.premioAlcanzado || false,
+          cuponGenerado: resLocal.premioAlcanzado
+            ? {
+                cuponId: 999,
+                codigo: `PREMIO-${resLocal.tipoTarjeta?.categoria.toUpperCase() || 'VIP'}-${Date.now().toString().slice(-4)}`,
+                descuento: resLocal.tipoTarjeta?.valorPremio || 100,
+                fechaExpiracion: '2026-12-31',
+                mensaje: `¡Premio desbloqueado! ${resLocal.tipoTarjeta?.recompensaTitulo || 'Recompensa de membresía'}.`
+              }
+            : undefined,
+        });
+        setQrCode('');
+        await cargarDatosLealtad();
+      } else {
+        setQrError(apiErr?.message || resLocal.mensaje || 'Error al validar código QR.');
+      }
     } finally {
       setValidatingQr(false);
     }
@@ -272,17 +322,10 @@ export function ProgramaLealtad() {
     await procesarToken(qrCode);
   };
 
-  const handleAcreditarDirecto = (sol: SolicitudEstampitaQr, tipoTarjetaId?: string) => {
-    const res = lealtadService.acreditarQr(sol.codigoQr, 'Administradora', tipoTarjetaId);
-    if (res.exito) {
-      setFeedbackAcreditacion(`¡Estampita acreditada con éxito a ${sol.clienteNombre}! Ya se reflejó en su tarjeta digital.`);
-      setSolicitudes(lealtadService.getSolicitudes());
-      cargarDatosLealtad();
-      setTimeout(() => setFeedbackAcreditacion(null), 5000);
-    } else {
-      setQrError(res.mensaje);
-      setTimeout(() => setQrError(null), 4000);
-    }
+  const handleAcreditarDirecto = async (sol: SolicitudEstampitaQr, tipoTarjetaId?: string) => {
+    await procesarToken(sol.codigoQr, tipoTarjetaId);
+    setFeedbackAcreditacion(`¡Estampita procesada para ${sol.clienteNombre}!`);
+    setTimeout(() => setFeedbackAcreditacion(null), 5000);
   };
 
   // ── MÉTODOS DE GESTIÓN DE TIPOS DE TARJETAS (NUEVO REQUERIMIENTO) ──
@@ -892,37 +935,35 @@ export function ProgramaLealtad() {
                           </div>
                         </div>
 
-                        <div className="p-2.5 bg-zinc-50 border border-dashed border-[#DDD5C8] rounded-xl text-center">
-                          <span className="text-[10px] text-[#8A7F74] uppercase tracking-wider block font-bold">
-                            Token de Verificación QR:
+                        <div className="p-2.5 bg-[#FAF8F5] border border-dashed border-[#DDD5C8] rounded-xl text-center">
+                          <span className="text-[11px] text-[#5A524A] font-medium block">
+                            El código QR ya está visible en el perfil de <strong>{sol.clienteNombre}</strong> (sección <em>Mi Tarjeta</em>). Escanealo desde su pantalla para acreditar el corazón.
                           </span>
-                          <code className="text-xs font-mono font-black text-[#7A3B3B]">
-                            {sol.codigoQr}
-                          </code>
                         </div>
 
                         {/* Botones de acción del administrador */}
                         <div className="flex items-center gap-2 pt-1">
                           <button
                             type="button"
-                            onClick={() => handleAcreditarDirecto(sol)}
-                            className="flex-1 py-2.5 px-4 bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs font-bold rounded-xl shadow-xs transition-all active:scale-95 flex items-center justify-center gap-1.5"
-                          >
-                            <Check className="w-4 h-4" />
-                            <span>✓ Acreditar Estampita Ahora</span>
-                          </button>
-
-                          <button
-                            type="button"
                             onClick={() => {
                               setActiveTab('validar');
                               startCamera();
                             }}
-                            className="py-2.5 px-3 bg-white border border-[#DDD5C8] hover:bg-[#FAF8F5] text-xs font-bold text-[#3C3530] rounded-xl transition-colors flex items-center gap-1.5"
-                            title="Escanear con cámara física"
+                            className="flex-1 py-2.5 px-4 bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs font-bold rounded-xl shadow-xs transition-all active:scale-95 flex items-center justify-center gap-1.5"
+                            title="Abrir cámara para escanear el QR desde la pantalla del cliente"
                           >
-                            <Camera className="w-4 h-4 text-[#7A3B3B]" />
-                            <span>Escanear</span>
+                            <Camera className="w-4 h-4" />
+                            <span>Escanear QR del Cliente</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleAcreditarDirecto(sol)}
+                            className="py-2.5 px-3 bg-white border border-[#DDD5C8] hover:bg-[#FAF8F5] text-xs font-bold text-[#3C3530] rounded-xl transition-colors flex items-center gap-1.5"
+                            title="Acreditar directamente si no hay cámara disponible"
+                          >
+                            <Check className="w-4 h-4 text-emerald-700" />
+                            <span>Sin cámara</span>
                           </button>
                         </div>
                       </div>

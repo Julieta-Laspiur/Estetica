@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo } from 'react';
-import { Gift, Award, Clock, CheckCircle2, Trophy, ShieldCheck, Layers, Heart, Sparkles, Calendar, Loader2 } from 'lucide-react';
-import { turnosApi, type AuthUser, type TurnoDto } from '../../../services/api';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Gift, Award, Clock, CheckCircle2, Trophy, ShieldCheck, Layers, Heart, Sparkles, Calendar, Loader2, QrCode, RefreshCw } from 'lucide-react';
+import { turnosApi, fidelizacionApi, type AuthUser, type TurnoDto, type QrFidelizacionDto } from '../../../services/api';
 import {
   lealtadService,
   type TarjetaClienteLocal,
@@ -28,52 +28,86 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
   );
   const [turnosUsuario, setTurnosUsuario] = useState<TurnoDto[]>([]);
   const [cargandoTurnos, setCargandoTurnos] = useState<boolean>(Boolean(currentUser));
+  const [qrsActivos, setQrsActivos] = useState<QrFidelizacionDto[]>([]);
+  const [refrescandoQrs, setRefrescandoQrs] = useState(false);
+  const [ahoraMs, setAhoraMs] = useState(() => Date.now());
+  const prevQrsCountRef = useRef<number>(0);
   const [nuevaEstampitaCelebracion, setNuevaEstampitaCelebracion] = useState(false);
   const [mensajeCelebracion, setMensajeCelebracion] = useState<string | null>(null);
 
-  // Cargar los turnos reales del usuario autenticado para determinar sus tarjetas activas por servicio
-  useEffect(() => {
-    let mounted = true;
-    const actual = lealtadService.getTarjetaCliente(clienteId, clienteNombre);
-    setTarjetaCliente(actual);
-
+  const cargarTurnosYQrs = useCallback(async (silencioso: boolean = false) => {
     if (!currentUser) {
       setTurnosUsuario([]);
+      setQrsActivos([]);
       setCargandoTurnos(false);
       return;
     }
 
-    setCargandoTurnos(true);
-    setTurnosUsuario([]);
+    if (!silencioso) {
+      setCargandoTurnos(true);
+    } else {
+      setRefrescandoQrs(true);
+    }
 
-    const cargarTurnos = async () => {
-      try {
-        const misTurnos = await turnosApi.getMisTurnos();
-        if (mounted) {
-          setTurnosUsuario(Array.isArray(misTurnos) ? misTurnos : []);
-        }
-      } catch {
-        try {
+    try {
+      const [turnosRes, qrsRes] = await Promise.all([
+        turnosApi.getMisTurnos().catch(async () => {
           if (currentUser.usuarioId) {
-            const porUsuario = await turnosApi.getPorUsuario(currentUser.usuarioId);
-            if (mounted) {
-              setTurnosUsuario(Array.isArray(porUsuario) ? porUsuario : []);
-            }
+            return turnosApi.getPorUsuario(currentUser.usuarioId).catch(() => [] as TurnoDto[]);
           }
-        } catch {
-          if (mounted) setTurnosUsuario([]);
+          return [] as TurnoDto[];
+        }),
+        fidelizacionApi.getMisQrsActivos().catch(() => [] as QrFidelizacionDto[]),
+      ]);
+
+      const listaTurnos = Array.isArray(turnosRes) ? turnosRes : [];
+      const listaQrs = Array.isArray(qrsRes) ? qrsRes : [];
+
+      // Si antes había un QR activo y ahora desapareció (porque Administración lo escaneó), celebrar en vivo
+      if (prevQrsCountRef.current > listaQrs.length && listaQrs.length < prevQrsCountRef.current) {
+        const algunQrAunVigenteDesaparecio = prevQrsCountRef.current > 0;
+        if (algunQrAunVigenteDesaparecio && silencioso) {
+          setMensajeCelebracion('¡Tu código QR fue escaneado en recepción! Se acreditó tu corazón.');
+          setNuevaEstampitaCelebracion(true);
+          setTimeout(() => setNuevaEstampitaCelebracion(false), 8000);
         }
-      } finally {
-        if (mounted) setCargandoTurnos(false);
       }
-    };
+      prevQrsCountRef.current = listaQrs.length;
 
-    void cargarTurnos();
+      setTurnosUsuario(listaTurnos);
+      setQrsActivos(listaQrs);
+    } finally {
+      setCargandoTurnos(false);
+      setRefrescandoQrs(false);
+    }
+  }, [currentUser]);
 
-    return () => {
-      mounted = false;
-    };
-  }, [currentUser?.usuarioId, clienteId, clienteNombre]);
+  // Cargar los turnos reales y los QRs activos del usuario autenticado
+  useEffect(() => {
+    const actual = lealtadService.getTarjetaCliente(clienteId, clienteNombre);
+    setTarjetaCliente(actual);
+    prevQrsCountRef.current = 0;
+    void cargarTurnosYQrs(false);
+  }, [currentUser?.usuarioId, clienteId, clienteNombre, cargarTurnosYQrs]);
+
+  // Polling suave para detectar automáticamente cuando el profesional habilita un QR o Administración lo escanea
+  useEffect(() => {
+    if (!currentUser) return;
+    const intervaloMs = qrsActivos.length > 0 ? 4000 : 12000;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void cargarTurnosYQrs(true);
+      }
+    }, intervaloMs);
+    return () => clearInterval(timer);
+  }, [currentUser, qrsActivos.length, cargarTurnosYQrs]);
+
+  // Reloj de cuenta regresiva cuando hay QRs activos en pantalla
+  useEffect(() => {
+    if (qrsActivos.length === 0) return;
+    const tick = setInterval(() => setAhoraMs(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [qrsActivos.length]);
 
   useEffect(() => {
     const handler = (e: any) => {
@@ -170,11 +204,39 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
     }
   };
 
+  // Filtrar QRs todavía vigentes según reloj local
+  const qrsVigentes = useMemo(() => {
+    return qrsActivos.filter(qr => {
+      const exp = new Date(qr.fechaExpiracion).getTime();
+      return Number.isNaN(exp) || exp > ahoraMs;
+    });
+  }, [qrsActivos, ahoraMs]);
+
+  const turnoIdsConQrPendiente = useMemo(() => {
+    const ids = new Set<number>();
+    for (const qr of qrsVigentes) {
+      if (qr.turnoId) ids.add(qr.turnoId);
+    }
+    return ids;
+  }, [qrsVigentes]);
+
+  const formatCountdown = (fechaExpiracion: string) => {
+    const diffSec = Math.max(0, Math.floor((new Date(fechaExpiracion).getTime() - ahoraMs) / 1000));
+    const min = Math.floor(diffSec / 60);
+    const sec = diffSec % 60;
+    return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  };
+
   // Calcular SOLO las tarjetas correspondientes a servicios en los que este usuario realmente tuvo o tiene turnos
   const tarjetasActivas = useMemo(() => {
     if (!currentUser) return [];
-    return lealtadService.calcularTarjetasActivasDesdeTurnos(turnosUsuario, tiposTarjetas, tarjetaCliente);
-  }, [currentUser, turnosUsuario, tiposTarjetas, tarjetaCliente]);
+    return lealtadService.calcularTarjetasActivasDesdeTurnos(
+      turnosUsuario,
+      tiposTarjetas,
+      tarjetaCliente,
+      turnoIdsConQrPendiente
+    );
+  }, [currentUser, turnosUsuario, tiposTarjetas, tarjetaCliente, turnoIdsConQrPendiente]);
 
   // Historial real de movimientos / premios del cliente (sin datos ficticios compartidos)
   const historialReal = useMemo(() => {
@@ -359,6 +421,77 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
             </div>
           </div>
         </div>
+
+        {/* BLOQUE DE CÓDIGO QR HABILITADO PARA ESCANEAR EN RECEPCIÓN */}
+        {currentUser && qrsVigentes.length > 0 && (
+          <div className="space-y-4">
+            {qrsVigentes.map(qr => {
+              const tarjetaDestino = lealtadService.determinarTipoTarjetaParaServicio(qr.servicioNombre || '');
+              return (
+                <div
+                  key={qr.qrTokenId}
+                  className="bg-white rounded-3xl border-2 border-[#7A3B3B] shadow-md p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6 animate-in fade-in"
+                >
+                  <div className="space-y-3 text-center md:text-left flex-1">
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-50 border border-rose-200 text-[#7A3B3B] text-xs font-bold">
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>QR Habilitado · Listo para escanear</span>
+                    </div>
+                    <h2 className="text-xl sm:text-2xl font-bold text-[#2A2825]">
+                      Mostrá este QR a la administradora
+                    </h2>
+                    <p className="text-sm text-[#5A524A] leading-relaxed">
+                      Tu profesional habilitó tu código para acreditar un corazón en{' '}
+                      <strong className="text-[#7A3B3B]">{tarjetaDestino.nombre}</strong>
+                      {qr.servicioNombre ? ` (${qr.servicioNombre})` : ''}. Presentá esta pantalla en recepción para que lo escaneen.
+                    </p>
+
+                    <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 pt-1 text-xs">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 font-semibold">
+                        <Clock className="w-3.5 h-3.5 text-amber-700" />
+                        Válido por {formatCountdown(qr.fechaExpiracion)}
+                      </span>
+                      {qr.turnoId && (
+                        <span className="px-3 py-1.5 rounded-xl bg-[#FAF8F5] text-[#5A524A] border border-[#EDE8E1] font-mono font-semibold">
+                          Turno #{qr.turnoId}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void cargarTurnosYQrs(true)}
+                        disabled={refrescandoQrs}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF8F5] hover:bg-[#EDE8E1] text-[#3C3530] border border-[#DDD5C8] font-semibold transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${refrescandoQrs ? 'animate-spin' : ''}`} />
+                        <span>Verificar estado</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Imagen del Código QR nítida y de alto contraste para escaneo con cámara */}
+                  <div className="flex flex-col items-center shrink-0">
+                    <div className="p-4 bg-white rounded-2xl border-2 border-[#EDE8E1] shadow-sm">
+                      {qr.qrImageDataUri ? (
+                        <img
+                          src={qr.qrImageDataUri}
+                          alt={`Código QR Turno #${qr.turnoId}`}
+                          className="w-48 h-48 sm:w-56 sm:h-56 object-contain"
+                        />
+                      ) : (
+                        <div className="w-48 h-48 flex items-center justify-center bg-[#FAF8F5] rounded-xl text-[#7A3B3B]">
+                          <QrCode className="w-24 h-24" />
+                        </div>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-[#8A7F74] mt-2 font-medium">
+                      Se actualiza automáticamente al ser escaneado
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Sección: Mis Tarjetas en Blanco con Borde Fino de Color */}
         <div className="space-y-6">

@@ -36,14 +36,17 @@ public class QrFidelizacionDto
     public int QrTokenId { get; set; }
     public int PagoId { get; set; }
     public int? TurnoId { get; set; }
+    public int? ClienteId { get; set; }
     public string? ClienteNombre { get; set; }
     public string? ServicioNombre { get; set; }
+    public string? ProfesionalNombre { get; set; }
+    public DateTime? FechaTurno { get; set; }
     public string Token { get; set; } = string.Empty;
     public string QrSvg { get; set; } = string.Empty;
     public string QrImageDataUri { get; set; } = string.Empty;
     public DateTime FechaCreacion { get; set; }
     public DateTime FechaExpiracion { get; set; }
-    public int MinutosValidez => 5;
+    public int MinutosValidez => 15;
     public double SegundosRestantes => Math.Max(0, (FechaExpiracion - DateTime.UtcNow).TotalSeconds);
 }
 

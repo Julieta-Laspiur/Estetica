@@ -40,7 +40,7 @@ import {
   type ClienteProfesional,
   type NotificacionProfesional
 } from '../../../services/profesionalService';
-import { turnosApi, serviciosApi, usuariosApi, type TurnoDto, type AuthUser, type ServicioDto } from '../../../services/api';
+import { turnosApi, serviciosApi, usuariosApi, fidelizacionApi, type TurnoDto, type AuthUser, type ServicioDto } from '../../../services/api';
 import { configuracionService } from '../../../services/configuracionService';
 import {
   lealtadService,
@@ -101,9 +101,11 @@ export function PanelProfesional({
   const [formEditar, setFormEditar] = useState({ ...perfil });
   const [guardandoPerfil, setGuardandoPerfil] = useState(false);
 
-  // Modal QR de Estampita de Lealtad (Flujo Turno Confirmado -> Habilitar QR -> Notificar Admin -> Acreditar)
+  // Estado de QRs habilitados por el profesional (el QR se muestra en el perfil del cliente para que Admin lo escanee)
   const [solicitudQrModal, setSolicitudQrModal] = useState<SolicitudEstampitaQr | null>(null);
   const [qrAcreditadoModal, setQrAcreditadoModal] = useState(false);
+  const [habilitandoQrTurnoId, setHabilitandoQrTurnoId] = useState<number | null>(null);
+  const [turnosQrHabilitados, setTurnosQrHabilitados] = useState<Record<number, boolean>>({});
 
   const [showModalPassword, setShowModalPassword] = useState(false);
   const [formPassword, setFormPassword] = useState({
@@ -284,27 +286,38 @@ export function PanelProfesional({
     return () => window.removeEventListener(EVENTO_ESTAMPITA_ACREDITADA, handleAcreditacion);
   }, [solicitudQrModal, mostrarFeedback]);
 
-  const handleHabilitarQrEstampita = (turno: TurnoDto) => {
+  const handleHabilitarQrEstampita = async (turno: TurnoDto) => {
     const isPend = turno.estado === 0 || turno.estado === '0' || String(turno.estado).toLowerCase().includes('pend');
     if (isPend) {
       mostrarFeedback('⚠️ No podés habilitar el QR de fidelización: el turno se encuentra PENDIENTE DE PAGO. Debe estar confirmado tras abonarse.', 'error');
       return;
     }
 
-    const sol = lealtadService.solicitarQr({
-      turnoId: turno.turnoId,
-      clienteId: turno.usuarioId || 101,
-      clienteNombre: turno.clienteNombreCompleto || 'Paciente',
-      clienteTelefono: '+54 9 11 5566-7788',
-      profesionalId: perfil.id,
-      profesionalNombre: `${perfil.nombre} ${perfil.apellido}`,
-      servicioNombre: turno.servicios?.[0]?.nombre || 'Tratamiento facial',
-      fechaTurno: turno.fechaHoraInicio.split('T')[0],
-      horaTurno: turno.fechaHoraInicio.split('T')[1]?.slice(0, 5) || '10:00',
-    });
-    setSolicitudQrModal(sol);
-    setQrAcreditadoModal(sol.estado === 'acreditado');
-    mostrarFeedback(`¡Código QR habilitado para ${turno.clienteNombreCompleto}! Solicitud enviada a Administración.`);
+    setHabilitandoQrTurnoId(turno.turnoId);
+    try {
+      const qrRes = await fidelizacionApi.generarQrTurno(turno.turnoId);
+
+      // Sincronizar también evento local con el token real del servidor
+      lealtadService.solicitarQr({
+        turnoId: turno.turnoId,
+        clienteId: turno.usuarioId || qrRes.clienteId || 0,
+        clienteNombre: turno.clienteNombreCompleto || qrRes.clienteNombre || 'Paciente',
+        profesionalId: perfil.id,
+        profesionalNombre: `${perfil.nombre} ${perfil.apellido}`.trim(),
+        servicioNombre: turno.servicios?.[0]?.nombre || qrRes.servicioNombre || 'Tratamiento estético',
+        fechaTurno: turno.fechaHoraInicio.split('T')[0],
+        horaTurno: turno.fechaHoraInicio.split('T')[1]?.slice(0, 5) || '10:00',
+        codigoQrOverride: qrRes.token,
+      });
+
+      setTurnosQrHabilitados(prev => ({ ...prev, [turno.turnoId]: true }));
+      mostrarFeedback(`¡QR habilitado para ${turno.clienteNombreCompleto}! Ya aparece en las tarjetas de fidelidad del cliente y se notificó a Administración para escanearlo.`);
+      void cargarTurnos();
+    } catch (err: any) {
+      mostrarFeedback(err?.message || 'No se pudo habilitar el código QR para este turno.', 'error');
+    } finally {
+      setHabilitandoQrTurnoId(null);
+    }
   };
 
   const handleCambiarDisponibilidad = (nuevoEstado: 'Disponible' | 'En atención' | 'Pausado' | 'Ausente') => {
@@ -1434,11 +1447,25 @@ export function PanelProfesional({
                                 <button
                                   type="button"
                                   onClick={() => handleHabilitarQrEstampita(turnoEnHora)}
-                                  className="px-3 py-1.5 rounded-xl bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors"
-                                  title="Habilitar código QR para que recepción acredite la estampita"
+                                  disabled={habilitandoQrTurnoId === turnoEnHora.turnoId || turnosQrHabilitados[turnoEnHora.turnoId]}
+                                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors ${
+                                    turnosQrHabilitados[turnoEnHora.turnoId]
+                                      ? 'bg-emerald-600 text-white cursor-default'
+                                      : 'bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white disabled:opacity-60'
+                                  }`}
+                                  title="Habilitar código QR en el perfil del cliente para que Administración lo escanee"
                                 >
-                                  <QrCode className="w-3.5 h-3.5" />
-                                  <span>Habilitar QR</span>
+                                  {turnosQrHabilitados[turnoEnHora.turnoId] ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5" />
+                                      <span>QR Habilitado</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <QrCode className="w-3.5 h-3.5" />
+                                      <span>{habilitandoQrTurnoId === turnoEnHora.turnoId ? 'Habilitando...' : 'Habilitar QR'}</span>
+                                    </>
+                                  )}
                                 </button>
 
                                 <button
@@ -1628,11 +1655,25 @@ export function PanelProfesional({
                             <button
                               type="button"
                               onClick={() => handleHabilitarQrEstampita(t)}
-                              className="px-2.5 py-1 rounded-lg bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs font-bold shadow-2xs inline-flex items-center gap-1"
-                              title="Habilitar código QR para que el Administrador acredite la estampita"
+                              disabled={habilitandoQrTurnoId === t.turnoId || turnosQrHabilitados[t.turnoId]}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-bold shadow-2xs inline-flex items-center gap-1 transition-colors ${
+                                turnosQrHabilitados[t.turnoId]
+                                  ? 'bg-emerald-600 text-white cursor-default'
+                                  : 'bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white disabled:opacity-60'
+                              }`}
+                              title="Habilitar código QR en el perfil del cliente para que Administración lo escanee"
                             >
-                              <QrCode className="w-3.5 h-3.5" />
-                              <span>QR</span>
+                              {turnosQrHabilitados[t.turnoId] ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>QR Listo</span>
+                                </>
+                              ) : (
+                                <>
+                                  <QrCode className="w-3.5 h-3.5" />
+                                  <span>{habilitandoQrTurnoId === t.turnoId ? '...' : 'Habilitar QR'}</span>
+                                </>
+                              )}
                             </button>
                             <button
                               type="button"
