@@ -101,9 +101,7 @@ export function PanelProfesional({
   const [formEditar, setFormEditar] = useState({ ...perfil });
   const [guardandoPerfil, setGuardandoPerfil] = useState(false);
 
-  // Estado de QRs habilitados por el profesional (el QR se muestra en el perfil del cliente para que Admin lo escanee)
-  const [solicitudQrModal, setSolicitudQrModal] = useState<SolicitudEstampitaQr | null>(null);
-  const [qrAcreditadoModal, setQrAcreditadoModal] = useState(false);
+  // Estado de QRs habilitados por el profesional (el QR real se muestra en el perfil del cliente para que Admin lo escanee)
   const [habilitandoQrTurnoId, setHabilitandoQrTurnoId] = useState<number | null>(null);
   const [turnosQrHabilitados, setTurnosQrHabilitados] = useState<Record<number, boolean>>({});
 
@@ -259,20 +257,13 @@ export function PanelProfesional({
       };
   }, [currentUser, cargarTurnos]);
 
-  // Escuchar cuando el Administrador escanea o acredita el QR para actualizar el modal en tiempo real
+  // Escuchar cuando el Administrador escanea o acredita el QR para notificar al profesional
   useEffect(() => {
     const handleAcreditacion = (e: Event) => {
       const customEvent = e as CustomEvent<{ solicitud?: SolicitudEstampitaQr }>;
       if (customEvent.detail?.solicitud) {
         const sol = customEvent.detail.solicitud;
-        if (
-          solicitudQrModal &&
-          (solicitudQrModal.id === sol.id ||
-            solicitudQrModal.codigoQr === sol.codigoQr)
-        ) {
-          setQrAcreditadoModal(true);
-          mostrarFeedback(`¡El Administrador acreditó con éxito la estampita de ${sol.clienteNombre}! 🎉`);
-        }
+        mostrarFeedback(`¡El Administrador acreditó con éxito la estampita de ${sol.clienteNombre}! 🎉`);
         const actNotif = profesionalService.agregarNotificacion({
           titulo: 'Estampita Acreditada',
           mensaje: `Recepción acreditó la estampita de fidelización para ${sol.clienteNombre}.`,
@@ -284,7 +275,7 @@ export function PanelProfesional({
     };
     window.addEventListener(EVENTO_ESTAMPITA_ACREDITADA, handleAcreditacion);
     return () => window.removeEventListener(EVENTO_ESTAMPITA_ACREDITADA, handleAcreditacion);
-  }, [solicitudQrModal, mostrarFeedback]);
+  }, [mostrarFeedback]);
 
   const handleHabilitarQrEstampita = async (turno: TurnoDto) => {
     const isPend = turno.estado === 0 || turno.estado === '0' || String(turno.estado).toLowerCase().includes('pend');
@@ -2785,114 +2776,6 @@ export function PanelProfesional({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── MODAL 5: CÓDIGO QR HABILITADO PARA ACREDITACIÓN DE ESTAMPITA ── */}
-      {solicitudQrModal && (
-        <div className="fixed inset-0 z-50 bg-[#3C3530]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#EDE8E1] rounded-3xl max-w-md w-full p-6 sm:p-8 space-y-5 shadow-2xl text-center animate-in zoom-in-95">
-            <div className="flex items-center justify-between border-b border-[#EDE8E1] pb-3 text-left">
-              <div>
-                <h3 className="text-base font-bold text-[#2A2825] flex items-center gap-2">
-                  <QrCode className="w-4 h-4 text-[#7A3B3B]" />
-                  <span>Código QR de Fidelización</span>
-                </h3>
-                <p className="text-xs text-[#8A7F74]">
-                  Turno confirmado #{solicitudQrModal.turnoId}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSolicitudQrModal(null)}
-                className="text-[#8A7F74] hover:text-[#2A2825] p-1"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Datos del Paciente y Tratamiento */}
-            <div className="p-3 bg-[#FAF8F5] border border-[#EDE8E1] rounded-2xl text-left space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-[#8A7F74]">Paciente:</span>
-                <strong className="text-xs text-[#2A2825]">{solicitudQrModal.clienteNombre}</strong>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-[#8A7F74]">Tratamiento:</span>
-                <span className="text-xs font-semibold text-[#7A3B3B]">{solicitudQrModal.servicioNombre}</span>
-              </div>
-            </div>
-
-            {/* Contenedor Gráfico del QR */}
-            <div className="py-2">
-              <div className={`p-6 rounded-3xl inline-block border-2 shadow-inner transition-all ${
-                qrAcreditadoModal
-                  ? 'bg-emerald-50/60 border-emerald-400'
-                  : 'bg-[#FAF8F5] border-[#DDD5C8]'
-              }`}>
-                <div className="w-44 h-44 bg-white rounded-2xl border border-[#EDE8E1] flex flex-col items-center justify-center p-3 shadow-md mx-auto relative">
-                  {qrAcreditadoModal ? (
-                    <div className="space-y-2 animate-in zoom-in">
-                      <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto shadow-sm">
-                        <Check className="w-9 h-9 stroke-[3]" />
-                      </div>
-                      <span className="text-xs font-black text-emerald-800 block">
-                        ¡ACREDITADO!
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center justify-center">
-                      <QrCode className="w-32 h-32 text-[#3C3530]" />
-                      <span className="text-[10px] font-mono text-[#8A7F74] mt-1 font-bold">
-                        Escanear en Recepción
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Token en texto */}
-            <div className="p-2.5 bg-zinc-50 border border-dashed border-[#DDD5C8] rounded-xl">
-              <span className="text-[10px] text-[#8A7F74] uppercase tracking-wider block font-bold">
-                Token de Validación:
-              </span>
-              <code className="text-xs font-mono font-black text-[#7A3B3B]">
-                {solicitudQrModal.codigoQr}
-              </code>
-            </div>
-
-            {/* Estado interactivo en vivo */}
-            {qrAcreditadoModal ? (
-              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs text-emerald-800 space-y-1">
-                <p className="font-bold flex items-center justify-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-emerald-600" />
-                  <span>¡Estampita acreditada con éxito!</span>
-                </p>
-                <p className="text-[11px] text-emerald-700">
-                  El Administrador validó el QR. La tarjeta de fidelidad del paciente fue sellada.
-                </p>
-              </div>
-            ) : (
-              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900 space-y-1">
-                <div className="flex items-center justify-center gap-2 font-bold">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
-                  <span>Esperando acreditación de Administración...</span>
-                </div>
-                <p className="text-[11px] text-amber-800">
-                  Se ha generado una notificación para el Administrador con los datos de esta solicitud para su validación.
-                </p>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setSolicitudQrModal(null)}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#3C3530] hover:bg-[#2A2825] text-white text-xs font-bold transition-all active:scale-95 shadow-xs"
-            >
-              {qrAcreditadoModal ? 'Finalizar y Cerrar' : 'Cerrar Ventana'}
-            </button>
           </div>
         </div>
       )}

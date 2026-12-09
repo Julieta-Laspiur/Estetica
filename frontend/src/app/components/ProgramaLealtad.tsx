@@ -208,7 +208,7 @@ export function ProgramaLealtad() {
     };
   }, []);
 
-  // Escaneo con Cámara
+  // Escaneo con Cámara (soporta cámara trasera en celulares y webcam en PC)
   const startCamera = async () => {
     try {
       setQrError(null);
@@ -217,21 +217,28 @@ export function ProgramaLealtad() {
         try {
           const html5QrCode = new Html5Qrcode('qr-reader-container');
           scannerRef.current = html5QrCode;
-          await html5QrCode.start(
-            { facingMode: 'environment' },
-            {
-              fps: 10,
-              qrbox: { width: 250, height: 250 },
+          const scanConfig = {
+            fps: 12,
+            qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+              const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+              const size = Math.max(180, Math.min(260, Math.floor(minEdge * 0.72)));
+              return { width: size, height: size };
             },
-            async (decodedText) => {
-              await stopCamera();
-              await procesarToken(decodedText);
-            },
-            () => {}
-          );
+          };
+          const onSuccess = async (decodedText: string) => {
+            await stopCamera();
+            await procesarToken(decodedText);
+          };
+
+          try {
+            await html5QrCode.start({ facingMode: 'environment' }, scanConfig, onSuccess, () => {});
+          } catch {
+            // Fallback para computadoras / dispositivos sin cámara trasera
+            await html5QrCode.start({ facingMode: 'user' }, scanConfig, onSuccess, () => {});
+          }
         } catch (camErr: any) {
           console.error('Error al iniciar cámara interna:', camErr);
-          setQrError('No se pudo acceder a la cámara. Verificá los permisos del navegador.');
+          setQrError('No se pudo acceder a la cámara. Verificá los permisos del navegador o usá HTTPS.');
           setCameraActive(false);
         }
       }, 200);

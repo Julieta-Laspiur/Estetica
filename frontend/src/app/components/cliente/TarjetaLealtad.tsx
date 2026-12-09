@@ -468,22 +468,26 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
                     </div>
                   </div>
 
-                  {/* Imagen del Código QR nítida y de alto contraste para escaneo con cámara */}
+                  {/* Imagen del Código QR real (QRCoder) nítida y de alto contraste para escaneo con cámara */}
                   <div className="flex flex-col items-center shrink-0">
                     <div className="p-4 bg-white rounded-2xl border-2 border-[#EDE8E1] shadow-sm">
                       {qr.qrImageDataUri ? (
                         <img
                           src={qr.qrImageDataUri}
                           alt={`Código QR Turno #${qr.turnoId}`}
-                          className="w-48 h-48 sm:w-56 sm:h-56 object-contain"
+                          className="w-52 h-52 sm:w-56 sm:h-56 object-contain [image-rendering:pixelated]"
                         />
-                      ) : (
-                        <div className="w-48 h-48 flex items-center justify-center bg-[#FAF8F5] rounded-xl text-[#7A3B3B]">
-                          <QrCode className="w-24 h-24" />
-                        </div>
-                      )}
+                      ) : qr.qrSvg ? (
+                        <div
+                          className="w-52 h-52 sm:w-56 sm:h-56 [&>svg]:w-full [&>svg]:h-full"
+                          dangerouslySetInnerHTML={{ __html: qr.qrSvg }}
+                        />
+                      ) : null}
                     </div>
-                    <span className="text-[10px] text-[#8A7F74] mt-2 font-medium">
+                    <code className="text-[11px] font-mono font-bold text-[#7A3B3B] mt-2 bg-[#FAF8F5] px-2.5 py-0.5 rounded-lg border border-[#EDE8E1]">
+                      {qr.token}
+                    </code>
+                    <span className="text-[10px] text-[#8A7F74] mt-1 font-medium">
                       Se actualiza automáticamente al ser escaneado
                     </span>
                   </div>

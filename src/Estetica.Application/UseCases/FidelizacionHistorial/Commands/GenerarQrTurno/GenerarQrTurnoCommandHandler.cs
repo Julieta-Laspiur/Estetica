@@ -85,13 +85,12 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
         else
         {
             recienGenerado = true;
-            // Generar nuevo token dinámico con validez de 15 minutos
-            var tokenData = $"FID:{pagoConQr.PagoId}:{pagoConQr.ReferenciaExterna}:{Guid.NewGuid():N}";
-            var tokenBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(tokenData));
+            // Token compacto de alta legibilidad para escaneo instantáneo desde pantalla de celular (15 min de validez)
+            var tokenCompacto = $"FID-{pagoConQr.PagoId}-{Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()}";
 
             if (pagoConQr.QrToken != null)
             {
-                pagoConQr.QrToken.TokenBase64 = tokenBase64;
+                pagoConQr.QrToken.TokenBase64 = tokenCompacto;
                 pagoConQr.QrToken.FechaCreacion = DateTime.UtcNow;
                 pagoConQr.QrToken.FechaExpiracion = DateTime.UtcNow.AddMinutes(15);
                 pagoConQr.QrToken.Usado = false;
@@ -103,7 +102,7 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
                 qrToken = new QrToken
                 {
                     PagoId = pagoConQr.PagoId,
-                    TokenBase64 = tokenBase64,
+                    TokenBase64 = tokenCompacto,
                     FechaCreacion = DateTime.UtcNow,
                     FechaExpiracion = DateTime.UtcNow.AddMinutes(15),
                     Usado = false
