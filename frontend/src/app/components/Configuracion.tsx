@@ -1783,6 +1783,81 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
                 />
               </div>
             </div>
+
+            {/* Términos y Condiciones de Registro de Nuevos Usuarios */}
+            <div className="pt-6 border-t border-[#EDE8E1] space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-[#2A2825] flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-[#7A3B3B]" />
+                    <span>Términos y Condiciones de Registro (Usuarios Nuevos)</span>
+                  </h4>
+                  <p className="text-xs text-[#8A7F74] mt-0.5">
+                    Este texto se muestra en el formulario de creación de cuenta para que los clientes lo lean y acepten antes de registrarse. Se guarda en la base de datos para todos los dispositivos.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between p-4 bg-[#FAF8F5] border border-[#EDE8E1] rounded-2xl gap-4">
+                <div>
+                  <span className="text-xs font-bold text-[#2A2825] block">
+                    Exigir aceptación obligatoria al crear una cuenta nueva
+                  </span>
+                  <span className="text-[11px] text-[#8A7F74]">
+                    Los usuarios deberán tildar "Acepto los Términos y Condiciones" antes de completar su registro.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.exigirAceptacionTerminosRegistro ?? true}
+                  onChange={(e) => setConfig({ ...config, exigirAceptacionTerminosRegistro: e.target.checked })}
+                  className="w-4 h-4 text-[#7A3B3B] rounded focus:ring-[#7A3B3B] shrink-0"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#3C3530] mb-1">
+                  Título del Documento Legal
+                </label>
+                <input
+                  type="text"
+                  value={config.terminosCondicionesTitulo || ''}
+                  onChange={(e) => setConfig({ ...config, terminosCondicionesTitulo: e.target.value })}
+                  placeholder="Términos y Condiciones de Uso y Privacidad"
+                  className="w-full px-3.5 py-2.5 bg-[#FAF8F5] border border-[#EDE8E1] rounded-xl text-xs sm:text-sm text-[#2A2825] focus:ring-2 focus:ring-[#7A3B3B]"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-[#3C3530]">
+                    Contenido de los Términos y Condiciones (Editable)
+                  </label>
+                  <span className="text-[11px] text-[#8A7F74]">
+                    {(config.terminosCondicionesTexto || '').length} caracteres
+                  </span>
+                </div>
+                <textarea
+                  rows={10}
+                  value={config.terminosCondicionesTexto || ''}
+                  onChange={(e) => setConfig({ ...config, terminosCondicionesTexto: e.target.value })}
+                  placeholder="Escribí acá los términos, condiciones de uso y política de privacidad..."
+                  className="w-full px-3.5 py-3 bg-[#FAF8F5] border border-[#EDE8E1] rounded-xl text-xs sm:text-sm text-[#2A2825] focus:ring-2 focus:ring-[#7A3B3B] leading-relaxed font-sans"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => void handleGuardar()}
+                  disabled={guardando}
+                  className="px-4 py-2 rounded-xl bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs font-bold flex items-center gap-2 shadow-xs transition-colors disabled:opacity-60"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{guardando ? 'Guardando...' : 'Guardar Términos y Políticas'}</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

@@ -30,11 +30,14 @@ export interface ConfiguracionGeneral {
   anticipacionMaximaDias: number; // ej. 30 días a futuro
   toleranciaEsperaMin: number; // ej. 15 min de tolerancia no-show
 
-  // 3. Políticas de Cancelación y Reembolsos
+  // 3. Políticas de Cancelación, Reembolsos y Términos y Condiciones
   horasCancelacionSinCargo: number; // ej. 24 hs
-  politicaCancelacionTexto: string; // Texto legal visible al cliente
+  politicaCancelacionTexto: string; // Texto legal visible al cliente al reservar
   sinReembolsoPasadas24h: boolean;
   minutosVencimientoReservaPendiente: number; // ej. 30 min para pagar con MP
+  exigirAceptacionTerminosRegistro?: boolean; // Checkbox obligatorio al registrarse
+  terminosCondicionesTitulo?: string;
+  terminosCondicionesTexto?: string;
 
   // 4. Pasarelas de Pago y Cobranzas
   mercadoPagoHabilitado: boolean;
@@ -200,6 +203,25 @@ export const CONFIGURACION_DEFAULT: ConfiguracionGeneral = {
   politicaCancelacionTexto: 'Aviso con más de 24 hs de anticipación para reprogramar o cancelar sin costo. Pasado este plazo no se realizan reembolsos de la reserva.',
   sinReembolsoPasadas24h: true,
   minutosVencimientoReservaPendiente: 30,
+  exigirAceptacionTerminosRegistro: true,
+  terminosCondicionesTitulo: 'Términos y Condiciones de Uso y Privacidad',
+  terminosCondicionesTexto: `1. ACEPTACIÓN DE LOS TÉRMINOS
+Al crear una cuenta y utilizar esta plataforma, aceptás los presentes Términos y Condiciones de uso, reserva de turnos, compras en la tienda online y participación en el programa de fidelidad.
+
+2. CUENTA DE USUARIO Y VERACIDAD DE DATOS
+El usuario se compromete a proporcionar datos veraces y actualizados (nombre, correo electrónico y teléfono de contacto) para garantizar una correcta atención en cabina, gestión de turnos y envíos de productos.
+
+3. RESERVAS, REPROGRAMACIONES Y CANCELACIONES
+Las reservas de turnos están sujetas a disponibilidad de cabinas y profesionales. Las modificaciones o cancelaciones sin cargo deberán realizarse con al menos 24 horas de anticipación. Pasado dicho plazo, las señas o importes abonados no serán reembolsables.
+
+4. ORIENTACIÓN COSMÉTICA Y ASISTENTE IA
+Las recomendaciones brindadas en la plataforma y por el asistente virtual tienen carácter estrictamente cosmético y preventivo. No reemplazan una consulta, diagnóstico ni prescripción médica dermatológica.
+
+5. PROGRAMA DE FIDELIDAD
+Los corazones y beneficios de las tarjetas digitales se acreditan únicamente mediante turnos efectivamente realizados y validados en recepción. Los premios no son canjeables por dinero en efectivo.
+
+6. PRIVACIDAD Y PROTECCIÓN DE DATOS
+Tus datos personales y ficha dermatológica se utilizan exclusivamente para brindarte una atención personalizada y gestionar tus turnos y pedidos, conforme a la normativa vigente de protección de datos personales.`,
 
   mercadoPagoHabilitado: true,
   mercadoPagoModo: 'sandbox',
@@ -269,6 +291,9 @@ const normalizarConfiguracion = (parsed: Record<string, any>): ConfiguracionGene
   tipografiaLogo: parsed.tipografiaLogo || 'cormorant',
   logoRectangularUrl: parsed.logoRectangularUrl || parsed.logoUrl || '',
   logoRedondoUrl: typeof parsed.logoRedondoUrl === 'string' ? parsed.logoRedondoUrl : '',
+  exigirAceptacionTerminosRegistro: parsed.exigirAceptacionTerminosRegistro ?? CONFIGURACION_DEFAULT.exigirAceptacionTerminosRegistro,
+  terminosCondicionesTitulo: parsed.terminosCondicionesTitulo || CONFIGURACION_DEFAULT.terminosCondicionesTitulo,
+  terminosCondicionesTexto: parsed.terminosCondicionesTexto || CONFIGURACION_DEFAULT.terminosCondicionesTexto,
   bannerPromocional: {
     ...CONFIGURACION_DEFAULT.bannerPromocional,
     ...(parsed.bannerPromocional || {}),

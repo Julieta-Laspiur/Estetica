@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Eye, EyeOff, ArrowRight, Sparkles, Check, ArrowLeft, AlertCircle, ShieldCheck, User } from 'lucide-react';
+import { Eye, EyeOff, ArrowRight, Sparkles, Check, ArrowLeft, AlertCircle, ShieldCheck, User, FileText, X } from 'lucide-react';
 import { authApi, type AuthUser } from '../../../services/api';
 import {
     configuracionService,
@@ -23,12 +23,15 @@ interface FormErrors {
     telefono?: string;
     password?: string;
     confirmPassword?: string;
+    terminos?: string;
 }
 
 export function AuthPage({ onLogin, onCancel }: AuthPageProps) {
     const [mode, setMode] = useState<Mode>('login');
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirm, setShowConfirm] = useState(false);
+    const [aceptoTerminos, setAceptoTerminos] = useState(false);
+    const [mostrarModalTerminos, setMostrarModalTerminos] = useState(false);
     const [loading, setLoading] = useState(false);
     const [errors, setErrors] = useState<FormErrors>({});
     const [siteConfig, setSiteConfig] = useState<ConfiguracionGeneral>(() => configuracionService.get());
@@ -88,6 +91,10 @@ export function AuthPage({ onLogin, onCancel }: AuthPageProps) {
             } else if (form.password !== form.confirmPassword) {
                 errs.confirmPassword = 'Las contraseñas no coinciden.';
             }
+
+            if (siteConfig.exigirAceptacionTerminosRegistro !== false && !aceptoTerminos) {
+                errs.terminos = 'Debés leer y aceptar los Términos y Condiciones para registrarte.';
+            }
         } else {
             if (!form.password) {
                 errs.password = 'La contraseña es obligatoria.';
@@ -134,12 +141,12 @@ export function AuthPage({ onLogin, onCancel }: AuthPageProps) {
             const res = await authApi.login(email, pass);
             onLogin(res.usuario);
         } catch (err: unknown) {
-            const isPro = email.includes('pro') || email.includes('maria');
+            const isPro = email.includes('pro') || email.includes('camila');
             const isAdmin = email.includes('admin');
             const fallbackUser: AuthUser = {
-                usuarioId: isAdmin ? 1 : isPro ? 3 : 2,
-                nombre: isAdmin ? 'Administrador' : isPro ? 'María' : 'Cliente',
-                apellido: isAdmin ? 'Demo' : isPro ? 'González' : 'Demo',
+                usuarioId: isAdmin ? 1 : isPro ? 2 : 3,
+                nombre: isAdmin ? 'Administradora' : isPro ? 'Dra. Camila' : 'Valentina',
+                apellido: isAdmin ? 'Principal' : isPro ? 'Rossi' : 'Gómez',
                 email: email,
                 rol: isAdmin ? 'Administrador' : isPro ? 'Profesional' : 'Cliente',
             };
@@ -156,6 +163,7 @@ export function AuthPage({ onLogin, onCancel }: AuthPageProps) {
         setErrors({});
         setShowPassword(false);
         setShowConfirm(false);
+        setAceptoTerminos(false);
     };
 
     const field =
@@ -412,6 +420,48 @@ export function AuthPage({ onLogin, onCancel }: AuthPageProps) {
                         </div>
                     )}
 
+                    {/* Términos y Condiciones — solo registro */}
+                    {mode === 'registro' && siteConfig.exigirAceptacionTerminosRegistro !== false && (
+                        <div className="mt-1 animate-in fade-in duration-200">
+                            <div
+                                className={`flex items-start gap-2.5 p-3 rounded-xl border transition-colors ${
+                                    errors.terminos
+                                        ? 'bg-red-50/70 border-red-300'
+                                        : aceptoTerminos
+                                        ? 'bg-emerald-50/50 border-emerald-200'
+                                        : 'bg-[#FAF8F5] border-[#EDE8E1]'
+                                }`}
+                            >
+                                <input
+                                    id="registro-terminos"
+                                    type="checkbox"
+                                    checked={aceptoTerminos}
+                                    onChange={(e) => {
+                                        setAceptoTerminos(e.target.checked);
+                                        if (e.target.checked && errors.terminos) {
+                                            setErrors(prev => ({ ...prev, terminos: undefined }));
+                                        }
+                                    }}
+                                    className="mt-0.5 w-4 h-4 accent-[#7A3B3B] rounded cursor-pointer shrink-0"
+                                />
+                                <label htmlFor="registro-terminos" className="text-xs text-[#5C534A] leading-relaxed cursor-pointer">
+                                    Leí y acepto los{' '}
+                                    <button
+                                        type="button"
+                                        onClick={() => setMostrarModalTerminos(true)}
+                                        className="font-bold text-[#7A3B3B] underline underline-offset-2 hover:text-[#5C2B2B]"
+                                    >
+                                        {siteConfig.terminosCondicionesTitulo || 'Términos y Condiciones'}
+                                    </button>{' '}
+                                    de {siteConfig.nombreCentro}. *
+                                </label>
+                            </div>
+                            {errors.terminos && (
+                                <p className="text-[11px] text-red-500 mt-1">{errors.terminos}</p>
+                            )}
+                        </div>
+                    )}
+
                     {/* Botón de envío */}
                     <button
                         type="submit"
@@ -466,7 +516,7 @@ export function AuthPage({ onLogin, onCancel }: AuthPageProps) {
                         <button
                             type="button"
                             disabled={loading}
-                            onClick={() => handleDemoLogin('maria.gonzalez@estetica.com', 'Pro123!')}
+                            onClick={() => handleDemoLogin('profesional@estetica.com', 'Pro123!')}
                             className="py-2.5 px-3 rounded-xl bg-[#FAF0F0] border border-[#7A3B3B]/30 text-xs font-bold text-[#7A3B3B] hover:bg-[#7A3B3B] hover:text-white transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
                         >
                             <Sparkles className="w-3.5 h-3.5" />
@@ -489,6 +539,66 @@ export function AuthPage({ onLogin, onCancel }: AuthPageProps) {
             <footer className="text-center text-xs text-[#A89E94] mt-6">
                 © {new Date().getFullYear()} {siteConfig.nombreCentro}. Todos los derechos reservados.
             </footer>
+
+            {/* Modal de lectura completa de Términos y Condiciones */}
+            {mostrarModalTerminos && (
+                <div
+                    className="fixed inset-0 z-50 bg-[#2A2825]/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+                    onClick={() => setMostrarModalTerminos(false)}
+                >
+                    <div
+                        className="bg-white rounded-3xl border border-[#EDE8E1] shadow-2xl max-w-lg w-full max-h-[85dvh] flex flex-col overflow-hidden animate-in zoom-in-95"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="px-6 py-4 bg-[#FAF8F5] border-b border-[#EDE8E1] flex items-center justify-between gap-3 shrink-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-9 h-9 rounded-xl bg-[#FAF0F0] text-[#7A3B3B] flex items-center justify-center shrink-0">
+                                    <FileText className="w-4 h-4" />
+                                </div>
+                                <div className="min-w-0">
+                                    <h3 className="text-sm sm:text-base font-bold text-[#2A2825] truncate">
+                                        {siteConfig.terminosCondicionesTitulo || 'Términos y Condiciones'}
+                                    </h3>
+                                    <p className="text-[11px] text-[#8A7F74] truncate">{siteConfig.nombreCentro}</p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setMostrarModalTerminos(false)}
+                                className="p-2 rounded-full text-[#8A7F74] hover:text-[#2A2825] hover:bg-black/5 transition-colors"
+                                aria-label="Cerrar"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto px-6 py-5 text-xs sm:text-sm text-[#3C3530] leading-relaxed whitespace-pre-wrap">
+                            {siteConfig.terminosCondicionesTexto || 'Al crear tu cuenta aceptás los términos y políticas vigentes del centro estético.'}
+                        </div>
+
+                        <div className="px-6 py-4 bg-[#FAF8F5] border-t border-[#EDE8E1] flex items-center justify-end gap-2.5 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => setMostrarModalTerminos(false)}
+                                className="px-4 py-2.5 rounded-xl border border-[#DDD5C8] bg-white text-xs font-semibold text-[#5C534A] hover:bg-[#FAF8F5] transition-colors"
+                            >
+                                Cerrar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setAceptoTerminos(true);
+                                    setErrors(prev => ({ ...prev, terminos: undefined }));
+                                    setMostrarModalTerminos(false);
+                                }}
+                                className="px-5 py-2.5 rounded-xl bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs font-bold transition-colors shadow-xs"
+                            >
+                                Aceptar y continuar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
