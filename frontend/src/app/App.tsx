@@ -24,7 +24,7 @@ import { AuthPage } from './components/cliente/AuthPage';
 import { PerfilCliente } from './components/cliente/PerfilCliente';
 import { PanelProfesional } from './components/profesional/PanelProfesional';
 import { FloatingChatbotDrawer } from './components/FloatingChatbotDrawer';
-import { authApi, pagosApi, type AuthUser } from '../services/api';
+import { authApi, pagosApi, ordenesApi, type AuthUser } from '../services/api';
 import { configuracionService } from '../services/configuracionService';
 import {
   clienteStorageService,
@@ -73,23 +73,39 @@ export default function App() {
     setCurrentUser(updatedUser);
   };
 
-  // Detector de retorno desde Mercado Pago (Back URLs)
+  // Detector de retorno desde Mercado Pago (Back URLs) con verificación real contra el backend
   useEffect(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const pagoStatus = params.get('pago_status') || params.get('collection_status') || params.get('status');
-      const paymentId = params.get('payment_id') || params.get('collection_id');
-      const externalRef = params.get('external_reference');
+    const procesarRetornoMp = async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const pagoStatus = params.get('pago_status') || params.get('collection_status') || params.get('status');
+        const paymentId = params.get('payment_id') || params.get('collection_id');
+        const externalRef = params.get('external_reference');
 
-      if (pagoStatus) {
-        if (pagoStatus === 'approved') {
-          // Si el retorno es approved, actualizar la orden correspondiente a Pagada
+        if (!pagoStatus) return;
+
+        // Limpiar parámetros de la URL de inmediato para evitar reprocesar al recargar
+        window.history.replaceState({}, document.title, window.location.pathname);
+
+        let estadoConfirmado = pagoStatus;
+        if (paymentId && (pagoStatus === 'approved' || pagoStatus === 'pending')) {
+          try {
+            const verif = await pagosApi.verificarPago(paymentId, externalRef || undefined);
+            if (verif?.confirmado) {
+              estadoConfirmado = 'approved';
+            }
+          } catch (err) {
+            console.warn('No se pudo verificar el pago al retornar (se procesará vía webhook):', err);
+          }
+        }
+
+        if (estadoConfirmado === 'approved') {
           try {
             const ordenesLocales = JSON.parse(localStorage.getItem('estetica_ordenes_productos') || '[]');
             if (Array.isArray(ordenesLocales) && ordenesLocales.length > 0) {
               const actualizadas = ordenesLocales.map((o: any) => {
                 if (externalRef && o.codigoOperacion === externalRef) {
-                  return { ...o, estado: 'Pagada' };
+                  return { ...o, estado: 'Pagada', estadoPago: 'Aprobado' };
                 }
                 return o;
               });
@@ -102,7 +118,7 @@ export default function App() {
             `Mercado Pago ha procesado tu transacción correctamente (ID: ${paymentId || 'MP-OK'}).\n` +
             `Tu compra o reserva se encuentra confirmada.`
           );
-        } else if (pagoStatus === 'pending') {
+        } else if (estadoConfirmado === 'pending') {
           alert(
             `⏳ PAGO PENDIENTE DE ACREDITACIÓN\n\n` +
             `Mercado Pago reporta que tu pago está pendiente de procesamiento.\n` +
@@ -115,12 +131,12 @@ export default function App() {
             `Tu compra permanece en estado 'Pendiente de Pago'. Podés completar el pago en cualquier momento desde tu carrito o historial.`
           );
         }
-        // Limpiar parámetros de la URL sin recargar
-        window.history.replaceState({}, document.title, window.location.pathname);
+      } catch (e) {
+        console.error('Error al procesar parámetros de retorno MP:', e);
       }
-    } catch (e) {
-      console.error('Error al procesar parámetros de retorno MP:', e);
-    }
+    };
+
+    void procesarRetornoMp();
   }, []);
 
   const handleToggleWishlist = (productId: string, customItem?: Partial<WishlistItem>) => {
@@ -268,6 +284,13 @@ export default function App() {
     if (carritoItems.length > 0) {
       const tipo = datosEntrega?.tipoEntrega || 'retiro';
       const metodo = datosEntrega?.metodoPago || 'mercadopago';
+
+      if (metodo === 'mercadopago' && !currentUser) {
+        alert('Por favor iniciá sesión con tu cuenta para poder pagar con Mercado Pago.');
+        setActiveSection('auth');
+        return;
+      }
+
       const subtotal = carritoItems.reduce((acc, item) => acc + item.precio * item.cantidad, 0);
       const cfg = configuracionService.get();
       const minGratis = cfg.montoEnvioGratis || 15000;
@@ -279,8 +302,8 @@ export default function App() {
         descuento = Math.round((subtotal * cfg.descuentoEfectivoPorcentaje) / 100);
       }
 
-      const totalOrden = Math.max(0, subtotal - descuento + envio);
-      const ordenId = Date.now();
+      let totalOrden = Math.max(0, subtotal - descuento + envio);
+      let ordenId = Date.now();
       let initPoint = '';
       let codigoOp = `ORD-${ordenId}`;
 
@@ -292,24 +315,54 @@ export default function App() {
         ? `Transferencia Bancaria - ${detalleEntrega}`
         : (metodo === 'efectivo' ? `Efectivo en Mostrador - ${detalleEntrega}` : `Mercado Pago - ${detalleEntrega}`);
 
+      const itemsBackend = carritoItems
+        .map(item => ({ productoId: Number(item.id), cantidad: item.cantidad }))
+        .filter(item => !Number.isNaN(item.productoId) && item.productoId > 0);
+
       if (metodo === 'mercadopago') {
-        initPoint = `https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF_${ordenId}`;
-        codigoOp = `MP-${Math.floor(100000000 + Math.random() * 900000000)}`;
         try {
-          const resPago = await pagosApi.procesar({ ordenId: Math.floor(ordenId % 100000), proveedor: 0 });
-          if (resPago && resPago.initPointUrl) {
-            initPoint = resPago.initPointUrl;
-            if (resPago.referenciaExterna) {
-              codigoOp = resPago.referenciaExterna;
-            }
+          // 1. Crear primero la Orden de Compra real en PostgreSQL (Neon)
+          const ordenReal = await ordenesApi.checkoutDirecto({
+            usuarioId: currentUser?.usuarioId,
+            items: itemsBackend,
+            costoEnvio: envio,
+            descuento,
+          });
+          ordenId = ordenReal.ordenId;
+          totalOrden = ordenReal.total;
+
+          // 2. Generar la preferencia oficial en Mercado Pago asociada al OrdenId real
+          const resPago = await pagosApi.procesar({ ordenId: ordenReal.ordenId, proveedor: 0 });
+          if (!resPago || !resPago.initPointUrl) {
+            throw new Error('El servidor no devolvió un enlace de pago de Mercado Pago.');
           }
-        } catch (e) {
-          console.warn('Preferencia fallback para orden:', e);
+
+          initPoint = resPago.initPointUrl;
+          codigoOp = resPago.referenciaExterna || `ORD-${ordenReal.ordenId}`;
+        } catch (err: any) {
+          console.error('Error al iniciar checkout de Mercado Pago:', err);
+          alert('No se pudo iniciar el pago con Mercado Pago: ' + (err?.message || 'Error de conexión con la pasarela'));
+          return;
         }
-      } else if (metodo === 'transferencia') {
-        codigoOp = `TRF-${Math.floor(100000000 + Math.random() * 900000000)}`;
       } else {
-        codigoOp = `EFE-${Math.floor(100000000 + Math.random() * 900000000)}`;
+        // Para Transferencia o Efectivo, registrar también la orden en el backend si está autenticado
+        if (currentUser && itemsBackend.length > 0) {
+          try {
+            const ordenReal = await ordenesApi.checkoutDirecto({
+              usuarioId: currentUser.usuarioId,
+              items: itemsBackend,
+              costoEnvio: envio,
+              descuento,
+            });
+            ordenId = ordenReal.ordenId;
+            totalOrden = ordenReal.total;
+          } catch (e) {
+            console.warn('No se pudo sincronizar orden presencial/transferencia con el servidor:', e);
+          }
+        }
+        codigoOp = metodo === 'transferencia'
+          ? `TRF-${ordenId}`
+          : `EFE-${ordenId}`;
       }
 
       const nuevaOrden = {
@@ -343,10 +396,17 @@ export default function App() {
       const ordenesLocales = JSON.parse(localStorage.getItem('estetica_ordenes_productos') || '[]');
       localStorage.setItem('estetica_ordenes_productos', JSON.stringify([nuevaOrden, ...ordenesLocales]));
 
+      clienteStorageService.limpiarCarrito(currentUser);
+      setCarritoItems([]);
+
       // Disparar según el método seleccionado
       if (metodo === 'mercadopago') {
-        window.open(initPoint, '_blank');
-        alert(`¡Orden #${ordenId} registrada como pendiente de pago!\n\nModalidad: ${detalleEntrega}${datosEntrega?.direccion ? `\nDirección de envío: ${datosEntrega.direccion}` : ''}\nTotal: $${totalOrden.toLocaleString('es-AR')} ARS\nSe ha abierto la pasarela de Mercado Pago para abonar.`);
+        const mpWindow = window.open(initPoint, '_blank');
+        if (!mpWindow || mpWindow.closed || typeof mpWindow.closed === 'undefined') {
+          window.location.href = initPoint;
+          return;
+        }
+        alert(`¡Orden #${ordenId} registrada!\n\nModalidad: ${detalleEntrega}${datosEntrega?.direccion ? `\nDirección de envío: ${datosEntrega.direccion}` : ''}\nTotal: $${totalOrden.toLocaleString('es-AR')} ARS\nSe abrió la pasarela oficial de Mercado Pago para completar el abono.`);
       } else if (metodo === 'transferencia') {
         const waNum = (cfg.transferenciaWhatsappComprobante || cfg.whatsapp || '+54 9 11 2345-6789').replace(/[^0-9]/g, '');
         const waMsg = encodeURIComponent(`Hola! Realicé el pedido #${ordenId} en la tienda por $${totalOrden.toLocaleString('es-AR')} ARS (${detalleEntrega}). Adjunto el comprobante de transferencia bancaria.`);
@@ -356,8 +416,6 @@ export default function App() {
         alert(`¡Orden #${ordenId} registrada con éxito!\n\nTu pedido quedó reservado en estado PENDIENTE DE PAGO en Mostrador.\nTotal a abonar en el local: $${totalOrden.toLocaleString('es-AR')} ARS.`);
       }
 
-      clienteStorageService.limpiarCarrito(currentUser);
-      setCarritoItems([]);
       setActiveSection('inicio');
     }
   };

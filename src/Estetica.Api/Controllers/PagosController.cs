@@ -5,9 +5,11 @@ using Estetica.Application.UseCases.Pagos.Commands.ProcesarPago;
 using Estetica.Application.UseCases.Pagos.Commands.RegistrarPagoPresencial;
 using Estetica.Application.UseCases.Pagos.DTOs;
 using Estetica.Domain.Enums;
+using Estetica.Infrastructure.Data;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Estetica.Api.Controllers;
 
@@ -19,16 +21,58 @@ public class PagosController : ControllerBase
     private readonly IMediator _mediator;
     private readonly IConfiguration _configuration;
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ApplicationDbContext _context;
 
     public PagosController(
         IMediator mediator,
         IConfiguration configuration,
-        IHttpClientFactory httpClientFactory)
+        IHttpClientFactory httpClientFactory,
+        ApplicationDbContext context)
     {
         _mediator = mediator;
         _configuration = configuration;
         _httpClientFactory = httpClientFactory;
+        _context = context;
     }
+
+    private async Task<string?> ResolverAccessTokenAsync(CancellationToken cancellationToken)
+    {
+        var envToken = _configuration["MercadoPago:AccessToken"]?.Trim();
+        if (!string.IsNullOrWhiteSpace(envToken) && !envToken.Contains("TU_ACCESS_TOKEN", StringComparison.OrdinalIgnoreCase))
+        {
+            return envToken;
+        }
+
+        try
+        {
+            var config = await _context.ConfiguracionesSistema
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.ConfiguracionId == 1, cancellationToken);
+
+            if (config != null && !string.IsNullOrWhiteSpace(config.DatosJson))
+            {
+                using var doc = JsonDocument.Parse(config.DatosJson);
+                if (doc.RootElement.TryGetProperty("mercadoPagoAccessToken", out var tokenProp))
+                {
+                    var dbToken = tokenProp.GetString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(dbToken) && !dbToken.Contains("TU_ACCESS_TOKEN", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return dbToken;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        return null;
+    }
+
+    private static string? LeerJsonComoString(JsonElement prop) => prop.ValueKind switch
+    {
+        JsonValueKind.String => prop.GetString(),
+        JsonValueKind.Number => prop.GetRawText(),
+        _ => null
+    };
 
     /// <summary>
     /// Iniciar preferencia de pago con pasarela externa (Mercado Pago) para un turno o una orden.
@@ -93,7 +137,7 @@ public class PagosController : ControllerBase
             }
         }
 
-        // 2. Caso B: Webhook oficial nativo de Mercado Pago con ID de pago (query o body)
+        // 2. Caso B: Webhook oficial nativo de Mercado Pago con ID de pago (query o body, string o número)
         var paymentId = id ?? dataId;
         if (string.IsNullOrWhiteSpace(paymentId) && body.HasValue && body.Value.ValueKind == JsonValueKind.Object)
         {
@@ -101,42 +145,24 @@ public class PagosController : ControllerBase
             {
                 if (dataObj.TryGetProperty("id", out var idProp))
                 {
-                    paymentId = idProp.GetString();
+                    paymentId = LeerJsonComoString(idProp);
                 }
+            }
+            else if (body.Value.TryGetProperty("id", out var rootIdProp))
+            {
+                paymentId = LeerJsonComoString(rootIdProp);
             }
         }
 
-        var accessToken = _configuration["MercadoPago:AccessToken"];
-        if (!string.IsNullOrWhiteSpace(paymentId) && !string.IsNullOrWhiteSpace(accessToken) && !accessToken.Contains("TU_ACCESS_TOKEN"))
+        var accessToken = await ResolverAccessTokenAsync(HttpContext.RequestAborted);
+        if (!string.IsNullOrWhiteSpace(paymentId) && !string.IsNullOrWhiteSpace(accessToken))
         {
             try
             {
-                var client = _httpClientFactory.CreateClient();
-                using var requestMsg = new HttpRequestMessage(HttpMethod.Get, $"https://api.mercadopago.com/v1/payments/{paymentId}");
-                requestMsg.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
-
-                var mpResponse = await client.SendAsync(requestMsg);
-                if (mpResponse.IsSuccessStatusCode)
+                var resultado = await ConsultarYSincronizarPagoMercadoPagoAsync(paymentId, accessToken, HttpContext.RequestAborted);
+                if (resultado.Sincronizado)
                 {
-                    var mpJson = await mpResponse.Content.ReadAsStringAsync();
-                    using var doc = JsonDocument.Parse(mpJson);
-
-                    var extRef = doc.RootElement.TryGetProperty("external_reference", out var er) ? er.GetString() : null;
-                    var status = doc.RootElement.TryGetProperty("status", out var st) ? st.GetString() : null;
-
-                    if (!string.IsNullOrWhiteSpace(extRef))
-                    {
-                        var estado = status switch
-                        {
-                            "approved" => EstadoPago.Aprobado,
-                            "rejected" => EstadoPago.Rechazado,
-                            "cancelled" => EstadoPago.Cancelado,
-                            _ => EstadoPago.Pendiente
-                        };
-
-                        await _mediator.Send(new ConfirmarPagoWebhookCommand(extRef, estado, paymentId));
-                        return Ok(new { message = $"Pago {paymentId} sincronizado con éxito. Estado: {estado}." });
-                    }
+                    return Ok(new { message = resultado.Mensaje, estado = resultado.Estado });
                 }
             }
             catch
@@ -146,6 +172,74 @@ public class PagosController : ControllerBase
         }
 
         return Ok(new { message = $"Notificación recibida exitosamente{(paymentId != null ? $" para el pago {paymentId}" : "")}." });
+    }
+
+    /// <summary>
+    /// Verifica directamente contra la API de Mercado Pago un payment_id recibido en la URL de retorno (back_urls)
+    /// y sincroniza el estado del turno u orden en PostgreSQL sin depender únicamente del webhook.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("verificar-pago")]
+    public async Task<IActionResult> VerificarPagoRetorno([FromBody] VerificarPagoRequest request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.PaymentId))
+        {
+            return BadRequest(new { confirmado = false, mensaje = "Se requiere el paymentId de Mercado Pago." });
+        }
+
+        var accessToken = await ResolverAccessTokenAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(accessToken))
+        {
+            return BadRequest(new { confirmado = false, mensaje = "Access Token de Mercado Pago no configurado en el servidor." });
+        }
+
+        var resultado = await ConsultarYSincronizarPagoMercadoPagoAsync(request.PaymentId.Trim(), accessToken, cancellationToken);
+        return Ok(new
+        {
+            confirmado = resultado.Estado == EstadoPago.Aprobado.ToString(),
+            sincronizado = resultado.Sincronizado,
+            estado = resultado.Estado,
+            referenciaExterna = resultado.ReferenciaExterna,
+            mensaje = resultado.Mensaje
+        });
+    }
+
+    private async Task<(bool Sincronizado, string Estado, string? ReferenciaExterna, string Mensaje)> ConsultarYSincronizarPagoMercadoPagoAsync(
+        string paymentId,
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        var client = _httpClientFactory.CreateClient();
+        using var requestMsg = new HttpRequestMessage(HttpMethod.Get, $"https://api.mercadopago.com/v1/payments/{Uri.EscapeDataString(paymentId)}");
+        requestMsg.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+
+        var mpResponse = await client.SendAsync(requestMsg, cancellationToken);
+        if (!mpResponse.IsSuccessStatusCode)
+        {
+            return (false, "Desconocido", null, $"Mercado Pago respondió {(int)mpResponse.StatusCode} al consultar el pago {paymentId}.");
+        }
+
+        var mpJson = await mpResponse.Content.ReadAsStringAsync(cancellationToken);
+        using var doc = JsonDocument.Parse(mpJson);
+
+        var extRef = doc.RootElement.TryGetProperty("external_reference", out var er) ? er.GetString() : null;
+        var status = doc.RootElement.TryGetProperty("status", out var st) ? st.GetString() : null;
+
+        if (string.IsNullOrWhiteSpace(extRef))
+        {
+            return (false, status ?? "Desconocido", null, $"El pago {paymentId} no contiene external_reference.");
+        }
+
+        var estado = status switch
+        {
+            "approved" => EstadoPago.Aprobado,
+            "rejected" => EstadoPago.Rechazado,
+            "cancelled" => EstadoPago.Cancelado,
+            _ => EstadoPago.Pendiente
+        };
+
+        await _mediator.Send(new ConfirmarPagoWebhookCommand(extRef, estado, paymentId), cancellationToken);
+        return (true, estado.ToString(), extRef, $"Pago {paymentId} sincronizado con éxito. Estado: {estado}.");
     }
 
     /// <summary>
@@ -169,3 +263,5 @@ public class PagosController : ControllerBase
         return Ok(qrToken);
     }
 }
+
+public record VerificarPagoRequest(string PaymentId, string? ExternalReference = null);

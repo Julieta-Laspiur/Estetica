@@ -789,6 +789,19 @@ export const pagosApi = {
       method: 'POST',
     });
   },
+
+  verificarPago: (paymentId: string, externalReference?: string): Promise<{
+    confirmado: boolean;
+    sincronizado: boolean;
+    estado: string;
+    referenciaExterna?: string;
+    mensaje: string;
+  }> => {
+    return request('/pagos/verificar-pago', {
+      method: 'POST',
+      body: JSON.stringify({ paymentId, externalReference }),
+    });
+  },
 };
 
 // 8. Módulo de Notificaciones y Monitor de Actividades
@@ -863,6 +876,17 @@ export interface OrdenCompraDto {
 }
 
 export const ordenesApi = {
+  checkoutDirecto: (data: {
+    usuarioId?: number;
+    items: { productoId: number; cantidad: number }[];
+    costoEnvio?: number;
+    descuento?: number;
+  }): Promise<OrdenCompraDto> => {
+    return request<OrdenCompraDto>('/carrito/checkout-directo', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
   getOrdenesAdmin: (): Promise<OrdenCompraDto[]> => {
     return request<OrdenCompraDto[]>('/carrito/ordenes');
   },

@@ -83,23 +83,7 @@ public class ConfirmarPagoWebhookCommandHandler : IRequestHandler<ConfirmarPagoW
                 }
             }
 
-            // Generar QrToken temporal con 5 minutos de validez estricta según RNF de Seguridad
-            if (pago.QrToken == null)
-            {
-                var tokenData = $"FID:{pago.PagoId}:{pago.ReferenciaExterna}:{Guid.NewGuid():N}";
-                var tokenBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(tokenData));
-
-                var qrToken = new QrToken
-                {
-                    PagoId = pago.PagoId,
-                    TokenBase64 = tokenBase64,
-                    FechaCreacion = DateTime.UtcNow,
-                    FechaExpiracion = DateTime.UtcNow.AddMinutes(5), // 5 minutos de vigencia
-                    Usado = false
-                };
-
-                pago.QrToken = qrToken;
-            }
+            // El QrToken de fidelización NO se genera al pagar por adelantado; lo habilita el profesional tras atender el turno.
 
             // Notificación al cliente
             if (usuarioId > 0)
