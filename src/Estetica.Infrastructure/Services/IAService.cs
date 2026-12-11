@@ -73,21 +73,6 @@ public class IAService : IIAService
         "cancelar turno", "reprogramar", "alergia", "embaraz", "navin", "nàvin", "cuanto dura", "cuánto dura", "duracion", "duración"
     };
 
-    // Palabras claramente fuera de dominio (bloqueo inmediato incluso si hay historial previo)
-    private static readonly string[] TerminosClaramenteFueraDeDominio =
-    {
-        "futbol", "fútbol", "mundial", "messi", "boca", "river", "gol", "partido", "nba", "tenis",
-        "politica", "política", "presidente", "elecciones", "congreso", "senado", "partido politico",
-        "programacion", "programación", "python", "javascript", "java", "c#", "html", "css", "sql", "algoritmo", "codigo fuente",
-        "receta de", "cocinar", "empanada", "asado", "pizza", "torta", "milanesa", "ingredientes para cocinar",
-        "matematica", "matemática", "ecuacion", "ecuación", "integral", "derivada", "calcula ", "cuanto es ", "cuánto es ",
-        "pelicula", "película", "serie", "netflix", "cancion", "canción", "musica", "música", "videojuego", "fortnite", "minecraft",
-        "clima", "pronostico", "pronóstico", "llueve", "temperatura hoy",
-        "chiste", "adivinanza", "poema", "cuento", "horoscopo", "horóscopo", "tarot",
-        "dolar", "dólar", "bitcoin", "cripto", "acciones", "inversion", "inversión",
-        "capital de", "quien descubrio", "quién descubrió", "segunda guerra", "historia de", "traducime", "traduce "
-    };
-
     private static readonly string[] SaludosYFrasesCortesia =
     {
         "hola", "buen dia", "buen día", "buenos dias", "buenos días", "buenas tardes", "buenas noches",
@@ -96,62 +81,68 @@ public class IAService : IIAService
         "ayuda", "que haces", "qué hacés", "que podes hacer", "qué podés hacer", "como funciona", "cómo funciona"
     };
 
-    private static bool EsConsultaFueraDeDominio(RagConsultaContexto contexto, bool esAclaracionMedicaOExterna)
+    /// <summary>
+    /// Enfoque estricto por lista blanca (Allowlist): SOLO permite consultas relacionadas con
+    /// estética facial/corporal, cuidado de la piel, uñas, pestañas/cejas, productos/servicios reales
+    /// del catálogo, turnos y saludos/repreguntas breves. Todo lo demás se rechaza automáticamente
+    /// sin necesidad de mantener listas negras de palabras prohibidas.
+    /// </summary>
+    private static bool EsConsultaPermitida(RagConsultaContexto contexto, bool esAclaracionMedicaOExterna)
     {
-        if (string.IsNullOrWhiteSpace(contexto.Pregunta)) return false;
+        if (string.IsNullOrWhiteSpace(contexto.Pregunta)) return true;
+
+        // Consultas de marcas externas o médicas se atienden con el guardrail específico HU-12
+        if (esAclaracionMedicaOExterna) return true;
 
         var p = contexto.Pregunta.Trim().ToLowerInvariant();
 
-        // Si menciona algo de marcas ajenas o consulta dermatológica clínica, dejar que actúe el guardrail médico/externo (HU-12)
-        if (esAclaracionMedicaOExterna) return false;
-
-        // 1. Verificar coincidencia explícita con el dominio de estética / uñas / pestañas / centro / catálogo real
-        bool coincideDominio = TerminosDominioPermitido.Any(t => p.Contains(t));
-        if (!coincideDominio)
-        {
-            coincideDominio = contexto.ServiciosActivos.Any(s =>
-                !string.IsNullOrWhiteSpace(s.Nombre) &&
-                s.Nombre.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                    .Any(w => w.Length >= 4 && p.Contains(w)));
-        }
-        if (!coincideDominio)
-        {
-            coincideDominio = contexto.ProductosEnStock.Any(pr =>
-                (!string.IsNullOrWhiteSpace(pr.Nombre) &&
-                 pr.Nombre.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                     .Any(w => w.Length >= 4 && p.Contains(w))) ||
-                (!string.IsNullOrWhiteSpace(pr.Marca) && pr.Marca.Length >= 3 && p.Contains(pr.Marca.ToLowerInvariant())));
-        }
-
-        // Si contiene términos claramente ajenos (fútbol, programación, recetas, matemática, política, etc.) y no habla de estética -> rechazar siempre
-        if (TerminosClaramenteFueraDeDominio.Any(off => p.Contains(off)) && !coincideDominio)
+        // 1. Coincidencia con el dominio permitido (estética, piel, uñas, pestañas/cejas, productos, turnos)
+        if (TerminosDominioPermitido.Any(t => p.Contains(t)))
         {
             return true;
         }
 
-        if (coincideDominio) return false;
+        // 2. Coincidencia dinámica con cualquier servicio activo cargado por el admin en la base de datos
+        bool coincideServicioCatalogo = contexto.ServiciosActivos.Any(s =>
+            !string.IsNullOrWhiteSpace(s.Nombre) &&
+            s.Nombre.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Any(w => w.Length >= 4 && p.Contains(w)));
+        if (coincideServicioCatalogo)
+        {
+            return true;
+        }
 
-        // 2. Permitir saludos puros o cortesías cortas (<= 6 palabras)
+        // 3. Coincidencia dinámica con cualquier producto o marca en stock cargada en la base de datos
+        bool coincideProductoCatalogo = contexto.ProductosEnStock.Any(pr =>
+            (!string.IsNullOrWhiteSpace(pr.Nombre) &&
+             pr.Nombre.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                 .Any(w => w.Length >= 4 && p.Contains(w))) ||
+            (!string.IsNullOrWhiteSpace(pr.Marca) && pr.Marca.Length >= 3 && p.Contains(pr.Marca.ToLowerInvariant())));
+        if (coincideProductoCatalogo)
+        {
+            return true;
+        }
+
+        // 4. Saludos puros o cortesías breves (<= 6 palabras)
         var palabras = p.Split(new[] { ' ', ',', '.', '!', '¡', '?', '¿' }, StringSplitOptions.RemoveEmptyEntries);
         if (palabras.Length <= 6 && SaludosYFrasesCortesia.Any(s => p.Contains(s)))
         {
-            return false;
+            return true;
         }
 
-        // 3. Permitir repreguntas cortas de seguimiento únicamente si ya existe historial en el chat
+        // 5. Repreguntas cortas dentro de un hilo ya iniciado (Gemini igualmente aplica la regla de lista blanca)
         bool tieneHistorial = contexto.HistorialPrevio != null && contexto.HistorialPrevio.Any();
-        if (tieneHistorial && palabras.Length <= 7 && (
+        if (tieneHistorial && palabras.Length <= 6 && (
             p.StartsWith("y ") || p.StartsWith("¿y ") ||
             p.Contains("cual") || p.Contains("cuál") ||
             p.Contains("cuanto") || p.Contains("cuánto") ||
             p.Contains("si") || p.Contains("sí") || p.Contains("no") ||
             p.Contains("mas") || p.Contains("más") || p.Contains("otra") || p.Contains("otro")))
         {
-            return false;
+            return true;
         }
 
-        // Si no tiene ninguna relación con estética, uñas, pestañas, cejas, productos ni turnos -> fuera de dominio
-        return true;
+        return false;
     }
 
     public IAService(
@@ -272,8 +263,8 @@ public class IAService : IIAService
         bool contieneMarcaAjena = MarcasAjenasConocidas.Any(ma => preguntaLower.Contains(ma) && !marcasEnCatalogo.Any(mc => mc.Contains(ma)));
         bool esAclaracionMedicaOExterna = contieneConsultaMedica || contieneMarcaAjena;
 
-        // 1.5 Guardrail estricto de dominio: rechazar temas ajenos a estética, uñas, pestañas/cejas, tienda y turnos
-        if (EsConsultaFueraDeDominio(contexto, esAclaracionMedicaOExterna))
+        // 1.5 Guardrail estricto por lista blanca: solo responde estética, uñas, pestañas/cejas, productos y turnos
+        if (!EsConsultaPermitida(contexto, esAclaracionMedicaOExterna))
         {
             return new RagResultadoGeneracion(
                 Respuesta: "Solo puedo ayudarte con consultas relacionadas con nuestro centro estético: tratamientos faciales y corporales, cuidado de la piel, trabajos de uñas y manicuría, pestañas y cejas, productos de nuestra tienda, precios y reserva de turnos. ¿En cuál de estas áreas te gustaría que te asesore?",
@@ -355,9 +346,9 @@ public class IAService : IIAService
         systemInstruction.AppendLine("Eres el Asistente Virtual oficial de nuestro centro estético integral.");
         systemInstruction.AppendLine("Tu objetivo es asesorar a clientes de manera profesional, empática, natural y fluida ÚNICAMENTE sobre los servicios y productos del centro: tratamientos faciales y corporales, cuidado de la piel (skincare/dermocosmética), masajes y spa, trabajos de UÑAS (manicuría, pedicuría, semipermanente, kapping, soft gel, esculpidas), PESTAÑAS y CEJAS (lifting, extensiones, laminado, perfilado), productos cosméticos en stock, precios, horarios, pagos, tarjeta de fidelidad y reserva de turnos.");
         systemInstruction.AppendLine();
-        systemInstruction.AppendLine("0. REGLA ABSOLUTA DE DOMINIO EXCLUSIVO (NO RESPONDER TEMAS AJENOS):");
-        systemInstruction.AppendLine("   - ESTÁ TERMINANTEMENTE PROHIBIDO responder preguntas que no tengan relación con la estética, cuidado de la piel, uñas, pestañas/cejas, bienestar en cabina, productos de la tienda o gestión de turnos del centro (por ejemplo: deportes, política, programación, recetas de cocina, matemática, tareas escolares, historia, clima, películas, chistes o cultura general).");
-        systemInstruction.AppendLine("   - Ante cualquier pregunta fuera de dominio, responde SIEMPRE con cortesía y brevedad (1 o 2 oraciones) indicando que solo podés asistir con estética facial/corporal, uñas, pestañas/cejas, productos de la tienda y turnos, sin responder ni desarrollar el tema ajeno.");
+        systemInstruction.AppendLine("0. REGLA ABSOLUTA DE ALCANCE (SOLO TEMAS PERMITIDOS):");
+        systemInstruction.AppendLine("   - ÚNICAMENTE estás autorizado a responder consultas vinculadas a: estética facial y corporal, cuidado de la piel, masajes/spa, servicios de uñas (manicuría, pedicuría, semipermanente, kapping, soft gel, esculpidas), pestañas y cejas (lifting, extensiones, laminado, perfilado), productos de la tienda, precios, horarios, pagos, fidelización y turnos.");
+        systemInstruction.AppendLine("   - Si la consulta del usuario no pertenece claramente a esos temas permitidos, NO respondas la pregunta; aclará brevemente (1 o 2 oraciones) que solo podés asistir con estética, uñas, pestañas/cejas, productos y turnos del centro.");
         systemInstruction.AppendLine();
         systemInstruction.AppendLine("REGLAS FUNDAMENTALES DE CONVERSACIÓN HUMANA Y NATURAL:");
         systemInstruction.AppendLine("1. REGLA ESTRICTA DE NO REPETIR SALUDOS NI FÓRMULAS ROBÓTICAS:");
