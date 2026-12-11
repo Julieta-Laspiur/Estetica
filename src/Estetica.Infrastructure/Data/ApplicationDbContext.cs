@@ -33,6 +33,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<Notificacion> Notificaciones => Set<Notificacion>();
     public DbSet<ConversacionIA> ConversacionesIA => Set<ConversacionIA>();
     public DbSet<ConfiguracionSistema> ConfiguracionesSistema => Set<ConfiguracionSistema>();
+    public DbSet<BloqueoHorarioTemporal> BloqueosHorariosTemporales => Set<BloqueoHorarioTemporal>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -70,6 +71,13 @@ public class ApplicationDbContext : DbContext
         {
             entity.HasKey(c => c.ConfiguracionId);
             entity.Property(c => c.ConfiguracionId).ValueGeneratedNever();
+        });
+        modelBuilder.Entity<BloqueoHorarioTemporal>(entity =>
+        {
+            entity.HasKey(b => b.BloqueoId);
+            entity.Property(b => b.Fecha).HasMaxLength(10);
+            entity.Property(b => b.Hora).HasMaxLength(5);
+            entity.Property(b => b.SesionId).HasMaxLength(120);
         });
 
         // Claves primarias compuestas

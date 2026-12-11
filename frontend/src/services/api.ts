@@ -461,6 +461,50 @@ export const turnosApi = {
   marcarAusente: (id: number): Promise<{ message: string }> => {
     return request<{ message: string }>(`/turnos/${id}/ausente`, { method: 'PUT' });
   },
+
+  getHorariosBloqueados: (fecha: string, profesionalId: number, cabinaId: number = 0): Promise<{
+    horariosOcupados: string[];
+    bloqueosTemporales: {
+      hora: string;
+      sesionId: string;
+      fechaExpiracion: string;
+      segundosRestantes: number;
+    }[];
+  }> => {
+    const params = new URLSearchParams({
+      fecha,
+      profesionalId: profesionalId.toString(),
+      cabinaId: cabinaId.toString(),
+    });
+    return request(`/turnos/horarios-bloqueados?${params.toString()}`, {
+      cache: 'no-store',
+    });
+  },
+
+  bloquearHorarioTemporal: (data: {
+    profesionalId: number;
+    cabinaId: number;
+    fecha: string;
+    hora: string;
+    sesionId: string;
+    duracionMinutos?: number;
+  }): Promise<{
+    hora: string;
+    sesionId: string;
+    fechaExpiracion: string;
+    segundosRestantes: number;
+  }> => {
+    return request('/turnos/bloquear-horario-temporal', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  liberarBloqueoTemporal: (sesionId: string): Promise<null> => {
+    return request<null>(`/turnos/bloquear-horario-temporal/${encodeURIComponent(sesionId)}`, {
+      method: 'DELETE',
+    });
+  },
 };
 
 // 5. Módulo de Gestión de Usuarios y Clientes

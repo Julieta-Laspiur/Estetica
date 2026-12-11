@@ -7,6 +7,7 @@ import {
     ShieldCheck,
     ArrowRight,
     ArrowLeft,
+    AlertCircle,
     AlertTriangle,
     CreditCard,
     Banknote,
@@ -81,6 +82,30 @@ export function ReservarTurno({ initialServicioId, currentUser, onNavigate }: Re
     const [reservaExitosa, setReservaExitosa] = useState<ReservaCompletadaData | null>(null);
     const [filtroCategoria, setFiltroCategoria] = useState<string>('todos');
     const [siteConfig] = useState(() => configuracionService.get());
+
+    // Bloqueo temporal de horario por 5 minutos (evita colisiones entre clientes)
+    const [sesionBloqueoId] = useState<string>(() => {
+        try {
+            const existing = sessionStorage.getItem('estetica_turno_sesion_id');
+            if (existing) return existing;
+            const nueva = `SES-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+            sessionStorage.setItem('estetica_turno_sesion_id', nueva);
+            return nueva;
+        } catch {
+            return `SES-${Date.now()}`;
+        }
+    });
+    const [horariosOcupados, setHorariosOcupados] = useState<string[]>([]);
+    const [bloqueosTemporales, setBloqueosTemporales] = useState<{
+        hora: string;
+        sesionId: string;
+        fechaExpiracion: string;
+        segundosRestantes: number;
+    }[]>([]);
+    const [bloqueoPropioExpiraMs, setBloqueoPropioExpiraMs] = useState<number | null>(null);
+    const [ahoraBloqueoMs, setAhoraBloqueoMs] = useState<number>(() => Date.now());
+    const [bloqueandoHora, setBloqueandoHora] = useState<string | null>(null);
+    const [avisoBloqueoHorario, setAvisoBloqueoHorario] = useState<string | null>(null);
 
     // Lista de turnos del cliente
     const [misTurnos, setMisTurnos] = useState<any[]>([]);
@@ -253,6 +278,107 @@ export function ReservarTurno({ initialServicioId, currentUser, onNavigate }: Re
         cargarMisTurnos();
     }, [currentUser]);
 
+    // Cargar horarios ocupados y bloqueos temporales (5 min) desde PostgreSQL para la fecha y profesional elegidos
+    const cargarHorariosBloqueados = async () => {
+        if (!selectedFecha || !selectedProfesional) {
+            setHorariosOcupados([]);
+            setBloqueosTemporales([]);
+            return;
+        }
+        const servicioActual = servicios.find(s => s.id === selectedServicio);
+        const cabinaId = servicioActual?.requiereCabinaEspecifica && servicioActual?.cabinaEspecificaId
+            ? servicioActual.cabinaEspecificaId
+            : 1;
+        const profId = parseInt(selectedProfesional) || 1;
+
+        try {
+            const res = await turnosApi.getHorariosBloqueados(selectedFecha, profId, cabinaId);
+            setHorariosOcupados(Array.isArray(res.horariosOcupados) ? res.horariosOcupados : []);
+            setBloqueosTemporales(Array.isArray(res.bloqueosTemporales) ? res.bloqueosTemporales : []);
+        } catch {
+            // Si el backend no responde momentáneamente, mantener estado actual
+        }
+    };
+
+    useEffect(() => {
+        if (step !== 3 || !selectedFecha || !selectedProfesional) return;
+        void cargarHorariosBloqueados();
+        const poll = setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                void cargarHorariosBloqueados();
+            }
+        }, 5000);
+        return () => clearInterval(poll);
+    }, [step, selectedFecha, selectedProfesional, selectedServicio]);
+
+    // Cuenta regresiva del bloqueo propio de 5 minutos (pasos 3 y 4)
+    useEffect(() => {
+        if (!bloqueoPropioExpiraMs || step === 5) return;
+        const tick = setInterval(() => {
+            const now = Date.now();
+            setAhoraBloqueoMs(now);
+            if (now >= bloqueoPropioExpiraMs) {
+                setBloqueoPropioExpiraMs(null);
+                setSelectedHora(null);
+                setAvisoBloqueoHorario('Pasaron los 5 minutos de retención temporal del horario. Por favor volvé a elegir un horario disponible.');
+                if (step === 4) {
+                    setStep(3);
+                }
+                void cargarHorariosBloqueados();
+            }
+        }, 1000);
+        return () => clearInterval(tick);
+    }, [bloqueoPropioExpiraMs, step]);
+
+    // Al presionar un horario: bloquearlo por 5 minutos en PostgreSQL para evitar doble reserva
+    const handleSeleccionarHora = async (hora: string) => {
+        if (!selectedFecha || !selectedProfesional || bloqueandoHora) return;
+
+        setAvisoBloqueoHorario(null);
+        setBloqueandoHora(hora);
+
+        const servicioActual = servicios.find(s => s.id === selectedServicio);
+        const cabinaId = servicioActual?.requiereCabinaEspecifica && servicioActual?.cabinaEspecificaId
+            ? servicioActual.cabinaEspecificaId
+            : 1;
+        const profId = parseInt(selectedProfesional) || 1;
+
+        try {
+            const bloqueo = await turnosApi.bloquearHorarioTemporal({
+                profesionalId: profId,
+                cabinaId,
+                fecha: selectedFecha,
+                hora,
+                sesionId: sesionBloqueoId,
+                duracionMinutos: 5,
+            });
+            setSelectedHora(hora);
+            const expMs = bloqueo?.fechaExpiracion
+                ? new Date(bloqueo.fechaExpiracion).getTime()
+                : Date.now() + 5 * 60 * 1000;
+            setBloqueoPropioExpiraMs(expMs);
+            setAhoraBloqueoMs(Date.now());
+            void cargarHorariosBloqueados();
+        } catch (err: any) {
+            setAvisoBloqueoHorario(err?.message || 'Este horario acaba de ser tomado por otro cliente. Elegí otro disponible.');
+            if (selectedHora === hora) {
+                setSelectedHora(null);
+                setBloqueoPropioExpiraMs(null);
+            }
+            void cargarHorariosBloqueados();
+        } finally {
+            setBloqueandoHora(null);
+        }
+    };
+
+    const formatTiempoRetencion = () => {
+        if (!bloqueoPropioExpiraMs) return '05:00';
+        const diffSec = Math.max(0, Math.floor((bloqueoPropioExpiraMs - ahoraBloqueoMs) / 1000));
+        const m = Math.floor(diffSec / 60);
+        const s = diffSec % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    };
+
     const guardarTurnoLocal = (nuevoTurno: ReservaCompletadaData) => {
         try {
             // Guardar mapping de pago para el Admin y el Cliente
@@ -386,6 +512,8 @@ export function ReservarTurno({ initialServicioId, currentUser, onNavigate }: Re
 
             guardarTurnoLocal(dataExito);
             setReservaExitosa(dataExito);
+            setBloqueoPropioExpiraMs(null);
+            void turnosApi.liberarBloqueoTemporal(sesionBloqueoId).catch(() => {});
             cargarMisTurnos();
             setStep(5); // Pantalla de Comprobante / Voucher
         }
@@ -476,6 +604,8 @@ export function ReservarTurno({ initialServicioId, currentUser, onNavigate }: Re
 
             guardarTurnoLocal(dataExito);
             setReservaExitosa(dataExito);
+            setBloqueoPropioExpiraMs(null);
+            void turnosApi.liberarBloqueoTemporal(sesionBloqueoId).catch(() => {});
             cargarMisTurnos();
             setStep(5); // Pantalla de Comprobante / Voucher
 
@@ -1261,7 +1391,13 @@ export function ReservarTurno({ initialServicioId, currentUser, onNavigate }: Re
                                         <input
                                             type="date"
                                             value={selectedFecha}
-                                            onChange={(e) => setSelectedFecha(e.target.value)}
+                                            onChange={(e) => {
+                                                setSelectedFecha(e.target.value);
+                                                setSelectedHora(null);
+                                                setBloqueoPropioExpiraMs(null);
+                                                setAvisoBloqueoHorario(null);
+                                                void turnosApi.liberarBloqueoTemporal(sesionBloqueoId).catch(() => {});
+                                            }}
                                             min={new Date().toISOString().split('T')[0]}
                                             className="w-full px-4 py-3 border border-[#DDD5C8] rounded-xl bg-[#FAF8F5] text-sm text-[#2A2825] focus:outline-none focus:border-[#7A3B3B] focus:ring-1 focus:ring-[#7A3B3B] transition-colors"
                                         />
@@ -1277,23 +1413,71 @@ export function ReservarTurno({ initialServicioId, currentUser, onNavigate }: Re
                                         <div className="grid grid-cols-3 gap-2 max-h-64 overflow-y-auto p-1">
                                             {horariosDisponibles.map((hora) => {
                                                 const isSelected = selectedHora === hora;
+                                                const isOcupado = horariosOcupados.includes(hora);
+                                                const bloqueoOtro = bloqueosTemporales.find(
+                                                    b => b.hora === hora && b.sesionId !== sesionBloqueoId
+                                                );
+                                                const isBloqueadoPorOtro = Boolean(bloqueoOtro);
+                                                const isBloqueandoEste = bloqueandoHora === hora;
+                                                const isDisabled = !selectedFecha || isOcupado || isBloqueadoPorOtro || Boolean(bloqueandoHora);
+
                                                 return (
                                                     <button
                                                         key={hora}
                                                         type="button"
-                                                        onClick={() => setSelectedHora(hora)}
-                                                        disabled={!selectedFecha}
-                                                        className={`px-3 py-2.5 rounded-xl border text-xs font-semibold transition-all ${
+                                                        onClick={() => void handleSeleccionarHora(hora)}
+                                                        disabled={isDisabled}
+                                                        title={
+                                                            isOcupado
+                                                                ? 'Horario ya reservado'
+                                                                : isBloqueadoPorOtro
+                                                                ? 'Horario retenido temporalmente por otro cliente (5 min)'
+                                                                : 'Seleccionar y retener este horario por 5 minutos'
+                                                        }
+                                                        className={`px-2.5 py-2.5 rounded-xl border text-xs font-semibold transition-all flex flex-col items-center justify-center leading-tight ${
                                                             isSelected
                                                                 ? 'border-[#7A3B3B] bg-[#7A3B3B] text-white shadow-xs'
+                                                                : isOcupado
+                                                                ? 'border-[#EDE8E1] bg-stone-100 text-stone-400 line-through cursor-not-allowed'
+                                                                : isBloqueadoPorOtro
+                                                                ? 'border-amber-200 bg-amber-50/80 text-amber-800/80 cursor-not-allowed'
                                                                 : 'border-[#EDE8E1] bg-white text-[#3C3530] hover:border-[#7A3B3B] hover:bg-[#FAF8F5] disabled:opacity-40 disabled:cursor-not-allowed'
                                                         }`}
                                                     >
-                                                        {hora} hs
+                                                        <span>{isBloqueandoEste ? '...' : `${hora} hs`}</span>
+                                                        {isOcupado && (
+                                                            <span className="text-[9px] font-bold uppercase tracking-wider mt-0.5 no-underline">
+                                                                Ocupado
+                                                            </span>
+                                                        )}
+                                                        {!isOcupado && isBloqueadoPorOtro && (
+                                                            <span className="text-[9px] font-bold uppercase tracking-wider mt-0.5">
+                                                                En reserva
+                                                            </span>
+                                                        )}
                                                     </button>
                                                 );
                                             })}
                                         </div>
+
+                                        {avisoBloqueoHorario && (
+                                            <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
+                                                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                                                <span>{avisoBloqueoHorario}</span>
+                                            </div>
+                                        )}
+
+                                        {selectedHora && bloqueoPropioExpiraMs && (
+                                            <div className="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between gap-2">
+                                                <span className="flex items-center gap-1.5 font-medium">
+                                                    <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
+                                                    Horario <strong>{selectedHora} hs</strong> retenido para vos
+                                                </span>
+                                                <span className="font-mono font-bold text-emerald-800 bg-white px-2 py-0.5 rounded-lg border border-emerald-200 shrink-0">
+                                                    {formatTiempoRetencion()}
+                                                </span>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
 
@@ -1322,6 +1506,19 @@ export function ReservarTurno({ initialServicioId, currentUser, onNavigate }: Re
                         {/* PASO 4: PASARELA DE PAGO, CONFIRMACIÓN Y POLÍTICA 24H */}
                         {step === 4 && (
                             <div className="bg-white p-6 sm:p-8 rounded-3xl border border-[#EDE8E1] shadow-xs space-y-6">
+                                {selectedHora && bloqueoPropioExpiraMs && (
+                                    <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                        <span className="flex items-center gap-2 font-medium">
+                                            <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
+                                            <span>
+                                                Tu horario <strong>{selectedFecha} · {selectedHora} hs</strong> está reservado temporalmente para que completes el pago sin que nadie más lo tome.
+                                            </span>
+                                        </span>
+                                        <span className="font-mono font-bold text-emerald-800 bg-white px-2.5 py-1 rounded-lg border border-emerald-200 self-start sm:self-auto shrink-0">
+                                            {formatTiempoRetencion()} restantes
+                                        </span>
+                                    </div>
+                                )}
                                 <div>
                                     <h2 className="text-xl sm:text-2xl font-bold text-[#2A2825] mb-1">
                                         4. Método de Pago & Confirmación
