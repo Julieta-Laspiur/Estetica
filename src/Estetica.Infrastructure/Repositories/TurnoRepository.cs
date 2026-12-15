@@ -126,6 +126,7 @@ public class TurnoRepository : Repository<Turno>, ITurnoRepository
         return !await _dbSet.AnyAsync(t =>
             t.CabinaId == cabinaId &&
             t.Estado != EstadoTurno.Cancelado &&
+            t.Estado != EstadoTurno.Ausente &&
             t.FechaHoraInicio < fin &&
             t.FechaHoraFin > inicio &&
             (!excludeTurnoId.HasValue || t.TurnoId != excludeTurnoId.Value),
@@ -137,6 +138,7 @@ public class TurnoRepository : Repository<Turno>, ITurnoRepository
         return !await _dbSet.AnyAsync(t =>
             t.ProfesionalId == profesionalId &&
             t.Estado != EstadoTurno.Cancelado &&
+            t.Estado != EstadoTurno.Ausente &&
             t.FechaHoraInicio < fin &&
             t.FechaHoraFin > inicio &&
             (!excludeTurnoId.HasValue || t.TurnoId != excludeTurnoId.Value),

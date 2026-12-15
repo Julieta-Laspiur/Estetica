@@ -24,17 +24,8 @@ public class CambiarEstadoTurnoCommandHandler : IRequestHandler<CambiarEstadoTur
 
         turno.Estado = request.NuevoEstado;
 
-        // Si se completa el turno y el cliente tiene fidelización, sumamos una estampita
-        if (request.NuevoEstado == EstadoTurno.Completado)
-        {
-            var fidelizacion = await _unitOfWork.Fidelizaciones.GetByUsuarioIdAsync(turno.UsuarioId, cancellationToken);
-            if (fidelizacion != null)
-            {
-                fidelizacion.EstampitasActuales += 1;
-                fidelizacion.UltimaActualizacion = DateTime.UtcNow;
-                _unitOfWork.Fidelizaciones.Update(fidelizacion);
-            }
-        }
+        // Nota de seguridad (RF-11 / RN-07): La estampita de fidelización se acredita exclusivamente al escanear el código QR
+        // o mediante acreditación explícita en mostrador, evitando duplicaciones al marcar el turno como Completado.
 
         _unitOfWork.Turnos.Update(turno);
         await _unitOfWork.SaveChangesAsync(cancellationToken);

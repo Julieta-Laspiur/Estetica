@@ -52,6 +52,7 @@ public class AgendarTurnoCommandHandler : IRequestHandler<AgendarTurnoCommand, T
         var fechaHoraFin = request.FechaHoraInicio.AddMinutes(duracionTotalMin);
 
         // Validación de disponibilidad de cabina con auto-asignación inteligente
+        var cabinaAsignada = cabina;
         var cabinaIdAsignada = request.CabinaId;
         var cabinaDisponible = await _unitOfWork.Turnos.IsCabinaAvailableAsync(
             cabinaIdAsignada, request.FechaHoraInicio, fechaHoraFin, null, cancellationToken);
@@ -63,6 +64,7 @@ public class AgendarTurnoCommandHandler : IRequestHandler<AgendarTurnoCommand, T
             {
                 if (await _unitOfWork.Turnos.IsCabinaAvailableAsync(otraCabina.CabinaId, request.FechaHoraInicio, fechaHoraFin, null, cancellationToken))
                 {
+                    cabinaAsignada = otraCabina;
                     cabinaIdAsignada = otraCabina.CabinaId;
                     cabinaDisponible = true;
                     break;
@@ -135,8 +137,8 @@ public class AgendarTurnoCommandHandler : IRequestHandler<AgendarTurnoCommand, T
             ClienteNombreCompleto = $"{usuario.Nombre} {usuario.Apellido}".Trim(),
             ProfesionalId = profesional.ProfesionalId,
             ProfesionalNombreCompleto = $"{profesional.Usuario.Nombre} {profesional.Usuario.Apellido}".Trim(),
-            CabinaId = cabina.CabinaId,
-            CabinaNombre = cabina.Nombre,
+            CabinaId = cabinaAsignada.CabinaId,
+            CabinaNombre = cabinaAsignada.Nombre,
             FechaHoraInicio = turno.FechaHoraInicio,
             FechaHoraFin = turno.FechaHoraFin,
             Estado = turno.Estado,

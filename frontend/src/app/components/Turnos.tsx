@@ -34,6 +34,7 @@ import {
   type TurnoDto,
   type ServicioDto,
   type UsuarioDetalleDto,
+  type ProfesionalDto,
   type CabinaDto,
   type QrFidelizacionDto,
   type ResultadoEscaneoQrDto
@@ -89,7 +90,7 @@ export function Turnos() {
   // Modal Nuevo Turno
   const [showModalNuevo, setShowModalNuevo] = useState(false);
   const [clientesList, setClientesList] = useState<UsuarioDetalleDto[]>([]);
-  const [profesionalesList, setProfesionalesList] = useState<UsuarioDetalleDto[]>([]);
+  const [profesionalesList, setProfesionalesList] = useState<ProfesionalDto[]>([]);
   const [cabinasList, setCabinasList] = useState<CabinaDto[]>([]);
   const [serviciosList, setServiciosList] = useState<ServicioDto[]>([]);
 
@@ -146,7 +147,7 @@ export function Turnos() {
     try {
       const [clientes, profs, cabinas, servs] = await Promise.all([
         usuariosApi.getClientes(),
-        usuariosApi.getProfesionales(),
+        usuariosApi.getProfesionalesList(),
         turnosApi.getCabinas(),
         serviciosApi.getTodos()
       ]);
@@ -156,7 +157,7 @@ export function Turnos() {
       setServiciosList(servs);
 
       if (clientes.length > 0) setNuevoClienteId(clientes[0].usuarioId);
-      if (profs.length > 0) setNuevoProfesionalId(profs[0].usuarioId);
+      if (profs.length > 0) setNuevoProfesionalId(profs[0].profesionalId);
       if (cabinas.length > 0) setNuevaCabinaId(cabinas[0].cabinaId);
       if (servs.length > 0) setNuevoServicioId(servs[0].servicioId);
     } catch (err) {
@@ -1161,8 +1162,8 @@ export function Turnos() {
                     className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#EDE8E1] rounded-xl text-xs text-[#2A2825] focus:ring-2 focus:ring-[#7A3B3B]"
                   >
                     {profesionalesList.map(p => (
-                      <option key={p.usuarioId} value={p.usuarioId}>
-                        {p.nombre} {p.apellido}
+                      <option key={p.profesionalId} value={p.profesionalId}>
+                        {p.nombreCompleto || `${p.nombre} ${p.apellido}`}
                       </option>
                     ))}
                   </select>
@@ -1544,7 +1545,7 @@ export function Turnos() {
                   >
                     <option value="">Conservar profesional actual</option>
                     {profesionalesList.map(p => (
-                      <option key={p.usuarioId} value={p.usuarioId}>{p.nombre} {p.apellido}</option>
+                      <option key={p.profesionalId} value={p.profesionalId}>{p.nombreCompleto || `${p.nombre} ${p.apellido}`}</option>
                     ))}
                   </select>
                 </div>
@@ -1650,7 +1651,7 @@ export function Turnos() {
                   >
                     <option value="">Seleccionar profesional...</option>
                     {profesionalesList.map(p => (
-                      <option key={p.usuarioId} value={p.usuarioId}>{p.nombre} {p.apellido}</option>
+                      <option key={p.profesionalId} value={p.profesionalId}>{p.nombreCompleto || `${p.nombre} ${p.apellido}`}</option>
                     ))}
                   </select>
                 </div>

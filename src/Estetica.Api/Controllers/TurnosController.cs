@@ -152,13 +152,22 @@ public class TurnosController : ControllerBase
                             && t.Estado != EstadoTurno.Cancelado
                             && t.Estado != EstadoTurno.Ausente
                             && (t.ProfesionalId == profesionalId || (cabinaId > 0 && t.CabinaId == cabinaId)))
-                .Select(t => t.FechaHoraInicio)
+                .Select(t => new { t.FechaHoraInicio, t.FechaHoraFin })
                 .ToListAsync(cancellationToken);
 
-            horariosOcupados = turnosDelDia
-                .Select(dt => dt.ToString("HH:mm"))
-                .Distinct()
-                .ToList();
+            var slotsSet = new HashSet<string>();
+            foreach (var t in turnosDelDia)
+            {
+                var cursor = t.FechaHoraInicio;
+                var fin = t.FechaHoraFin > t.FechaHoraInicio ? t.FechaHoraFin : t.FechaHoraInicio.AddMinutes(30);
+                while (cursor < fin)
+                {
+                    slotsSet.Add(cursor.ToString("HH:mm"));
+                    cursor = cursor.AddMinutes(30);
+                }
+            }
+
+            horariosOcupados = slotsSet.OrderBy(s => s).ToList();
         }
 
         var bloqueosDto = bloqueosActivos.Select(b => new BloqueoHorarioDto(

@@ -453,7 +453,7 @@ export function ReservarTurno({ initialServicioId, currentUser, onNavigate }: Re
     const ejecutarRegistroReserva = async (metodo: 'efectivo' | 'transferencia') => {
         if (!currentUser) {
             alert('Por favor iniciá sesión con tu cuenta para poder reservar un turno.');
-            if (onNavigate) onNavigate('login');
+            if (onNavigate) onNavigate('auth');
             return;
         }
 
@@ -523,7 +523,7 @@ export function ReservarTurno({ initialServicioId, currentUser, onNavigate }: Re
     const handleConfirmarMercadoPagoDirecto = async () => {
         if (!currentUser) {
             alert('Por favor iniciá sesión con tu cuenta para poder reservar un turno.');
-            if (onNavigate) onNavigate('login');
+            if (onNavigate) onNavigate('auth');
             return;
         }
 
@@ -583,6 +583,10 @@ export function ReservarTurno({ initialServicioId, currentUser, onNavigate }: Re
                 }
             } catch (errPago: any) {
                 console.error('Error al generar orden en Mercado Pago:', errPago);
+                // Liberar el turno recién creado para no dejar el horario bloqueado si falló la pasarela
+                if (typeof turnoIdGenerado === 'number') {
+                    await turnosApi.cancelar(turnoIdGenerado, 'Error al iniciar preferencia de pago en Mercado Pago').catch(() => {});
+                }
                 alert('No se pudo generar el checkout de Mercado Pago: ' + (errPago?.message || 'Error de pasarela'));
                 setIsSubmitting(false);
                 return;

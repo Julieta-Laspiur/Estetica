@@ -31,6 +31,32 @@ public class ConfirmarTurnoCommandHandler : IRequestHandler<ConfirmarTurnoComman
         turno.Estado = EstadoTurno.Confirmado;
         _unitOfWork.Turnos.Update(turno);
 
+        // Sincronizar o registrar el pago aprobado asociado para trazabilidad contable y habilitación de QR (RN-07)
+        var pagosExistentes = await _unitOfWork.Pagos.GetByTurnoIdAsync(turno.TurnoId, cancellationToken);
+        var tieneAprobado = pagosExistentes.Any(p => p.Estado == EstadoPago.Aprobado);
+        if (!tieneAprobado)
+        {
+            var pagoPendiente = pagosExistentes.FirstOrDefault(p => p.Estado == EstadoPago.Pendiente);
+            if (pagoPendiente != null)
+            {
+                pagoPendiente.Estado = EstadoPago.Aprobado;
+                pagoPendiente.FechaPago = DateTime.UtcNow;
+                _unitOfWork.Pagos.Update(pagoPendiente);
+            }
+            else if (turno.Total > 0)
+            {
+                await _unitOfWork.Pagos.AddAsync(new Pago
+                {
+                    TurnoId = turno.TurnoId,
+                    Monto = turno.Total,
+                    Estado = EstadoPago.Aprobado,
+                    Proveedor = ProveedorPago.Efectivo,
+                    FechaPago = DateTime.UtcNow,
+                    ReferenciaExterna = $"CONF-TURNO-{turno.TurnoId}-{Guid.NewGuid().ToString()[..6].ToUpper()}"
+                }, cancellationToken);
+            }
+        }
+
         var notificacion = new Notificacion
         {
             UsuarioId = turno.UsuarioId,
