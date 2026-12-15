@@ -49,6 +49,8 @@ import {
   type AuthUser,
   chatIAApi,
   type GeminiTestResultDto,
+  pagosApi,
+  type MercadoPagoDiagnosticoDto,
   productosApi,
   serviciosApi
 } from '../../services/api';
@@ -229,6 +231,12 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
   // Conmutador de la previsualización en vivo
   const [vistaPreviaNav, setVistaPreviaNav] = useState<'normal' | 'comprimida'>('normal');
 
+  // Estados de Mercado Pago (Diagnóstico y Webhooks)
+  const [testandoMp, setTestandoMp] = useState(false);
+  const [resultadoTestMp, setResultadoTestMp] = useState<MercadoPagoDiagnosticoDto | null>(null);
+  const [mostrarTokenMp, setMostrarTokenMp] = useState(false);
+  const [mostrarSecretMp, setMostrarSecretMp] = useState(false);
+
   // Estados de IA & Gemini
   const [testandoGemini, setTestandoGemini] = useState(false);
   const [resultadoTestGemini, setResultadoTestGemini] = useState<GeminiTestResultDto | null>(null);
@@ -285,6 +293,36 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
   const mostrarFeedback = (msg: string) => {
     setMensajeExito(msg);
     setTimeout(() => setMensajeExito(null), 4000);
+  };
+
+  const handleProbarMercadoPago = async () => {
+    setTestandoMp(true);
+    setResultadoTestMp(null);
+    try {
+      const res = await pagosApi.testMercadoPago({
+        accessToken: config.mercadoPagoAccessToken?.trim() || undefined,
+        webhookUrl: config.mercadoPagoWebhookUrl?.trim() || undefined,
+        webhookSecret: config.mercadoPagoWebhookSecret?.trim() || undefined,
+      });
+      setResultadoTestMp(res);
+      if (res.conectado) {
+        mostrarFeedback(`✅ ${res.mensaje}`);
+      } else {
+        mostrarFeedback(`⚠️ ${res.mensaje}`);
+      }
+    } catch (err: any) {
+      setResultadoTestMp({
+        conectado: false,
+        tokenConfigurado: false,
+        modoDetectado: config.mercadoPagoModo === 'produccion' ? 'Producción' : 'Sandbox',
+        webhookConfigurado: false,
+        webhookSecretConfigurado: false,
+        mensaje: err?.message || 'Error al probar conexión con Mercado Pago.',
+        advertencias: [],
+      });
+    } finally {
+      setTestandoMp(false);
+    }
   };
 
   const handleProbarGemini = async () => {
@@ -1974,8 +2012,168 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
                 <span>Pasarelas de Pago y Métodos Aceptados</span>
               </h3>
               <p className="text-xs text-[#8A7F74] mt-0.5">
-                Configurá las opciones de pago en efectivo en mostrador y los datos para transferencias bancarias directas.
+                Configurá Mercado Pago (credenciales, modo Sandbox/Producción y Webhook), efectivo en mostrador y transferencias bancarias.
               </p>
+            </div>
+
+            {/* Mercado Pago Checkout Pro & Webhook */}
+            <div className="p-5 bg-[#FAF8F5] border border-[#EDE8E1] rounded-3xl space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDE8E1] pb-3">
+                <div>
+                  <h4 className="text-sm font-bold text-[#2A2825] flex items-center gap-1.5">
+                    <CreditCard className="w-4 h-4 text-[#009EE3]" />
+                    <span>Mercado Pago (Checkout Pro & Webhooks)</span>
+                  </h4>
+                  <p className="text-[11px] text-[#8A7F74]">
+                    Cobros online con tarjetas de débito, crédito y dinero en cuenta con confirmación automática por Webhook y retorno back_urls.
+                  </p>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={config.mercadoPagoHabilitado}
+                    onChange={(e) => setConfig({ ...config, mercadoPagoHabilitado: e.target.checked })}
+                    className="w-4 h-4 text-[#009EE3] rounded"
+                  />
+                  <span className="text-xs font-bold text-[#3C3530]">
+                    {config.mercadoPagoHabilitado ? 'Habilitado' : 'Desactivado'}
+                  </span>
+                </label>
+              </div>
+
+              {config.mercadoPagoHabilitado && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-[#8A7F74] mb-1 font-semibold">Entorno / Modo</label>
+                      <select
+                        value={config.mercadoPagoModo}
+                        onChange={(e) => setConfig({ ...config, mercadoPagoModo: e.target.value as 'sandbox' | 'produccion' })}
+                        className="w-full px-3 py-2 bg-white border border-[#EDE8E1] rounded-xl text-xs font-semibold text-[#2A2825]"
+                      >
+                        <option value="sandbox">Sandbox (Pruebas sin cobro real)</option>
+                        <option value="produccion">Producción (Cobros reales)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[#8A7F74] mb-1 font-semibold">Public Key</label>
+                      <input
+                        type="text"
+                        value={config.mercadoPagoPublicKey || ''}
+                        onChange={(e) => setConfig({ ...config, mercadoPagoPublicKey: e.target.value })}
+                        placeholder="APP_USR-... o TEST-..."
+                        className="w-full px-3 py-2 bg-white border border-[#EDE8E1] rounded-xl text-xs font-mono text-[#2A2825]"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-[11px] text-[#8A7F74] mb-1 font-semibold">
+                        Access Token (si se deja vacío, se usa el de appsettings.Local.json / variables de entorno)
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={mostrarTokenMp ? 'text' : 'password'}
+                          value={config.mercadoPagoAccessToken || ''}
+                          onChange={(e) => setConfig({ ...config, mercadoPagoAccessToken: e.target.value })}
+                          placeholder="APP_USR-... o TEST-..."
+                          className="w-full px-3 py-2 pr-10 bg-white border border-[#EDE8E1] rounded-xl text-xs font-mono text-[#2A2825]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setMostrarTokenMp(!mostrarTokenMp)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8A7F74] hover:text-[#2A2825]"
+                        >
+                          {mostrarTokenMp ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[#8A7F74] mb-1 font-semibold">
+                        Webhook URL Pública (HTTPS)
+                      </label>
+                      <input
+                        type="text"
+                        value={config.mercadoPagoWebhookUrl || ''}
+                        onChange={(e) => setConfig({ ...config, mercadoPagoWebhookUrl: e.target.value })}
+                        placeholder="https://tu-backend.onrender.com/api/v1/pagos/webhook"
+                        className="w-full px-3 py-2 bg-white border border-[#EDE8E1] rounded-xl text-xs font-mono text-[#2A2825]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[#8A7F74] mb-1 font-semibold">
+                        Webhook Secret (Clave secreta firma x-signature)
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={mostrarSecretMp ? 'text' : 'password'}
+                          value={config.mercadoPagoWebhookSecret || ''}
+                          onChange={(e) => setConfig({ ...config, mercadoPagoWebhookSecret: e.target.value })}
+                          placeholder="Clave secreta de Mercado Pago Webhooks"
+                          className="w-full px-3 py-2 pr-10 bg-white border border-[#EDE8E1] rounded-xl text-xs font-mono text-[#2A2825]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setMostrarSecretMp(!mostrarSecretMp)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8A7F74] hover:text-[#2A2825]"
+                        >
+                          {mostrarSecretMp ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleProbarMercadoPago}
+                      disabled={testandoMp}
+                      className="inline-flex items-center gap-2 px-4 py-2 bg-[#009EE3] hover:bg-[#007EB5] text-white rounded-xl text-xs font-bold shadow-xs transition-colors disabled:opacity-50"
+                    >
+                      {testandoMp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                      <span>{testandoMp ? 'Verificando credenciales...' : 'Probar Conexión con Mercado Pago'}</span>
+                    </button>
+                    <span className="text-[11px] text-[#8A7F74]">
+                      Endpoint de Webhook: <code className="bg-white px-1.5 py-0.5 rounded border border-[#EDE8E1] font-mono">POST /api/v1/pagos/webhook</code>
+                    </span>
+                  </div>
+
+                  {resultadoTestMp && (
+                    <div
+                      className={`p-3.5 rounded-2xl border text-xs space-y-2 ${
+                        resultadoTestMp.conectado
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-900'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-bold">
+                        {resultadoTestMp.conectado ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                        )}
+                        <span>{resultadoTestMp.mensaje}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2 text-[11px]">
+                        <span className="px-2 py-0.5 bg-white/80 rounded-md border border-current/15 font-semibold">
+                          Modo: {resultadoTestMp.modoDetectado}
+                        </span>
+                        <span className="px-2 py-0.5 bg-white/80 rounded-md border border-current/15 font-semibold">
+                          Webhook HTTPS: {resultadoTestMp.webhookConfigurado ? 'Configurado' : 'Sin HTTPS público'}
+                        </span>
+                        <span className="px-2 py-0.5 bg-white/80 rounded-md border border-current/15 font-semibold">
+                          Firma x-signature: {resultadoTestMp.webhookSecretConfigurado ? 'Activa' : 'Opcional (vacía)'}
+                        </span>
+                      </div>
+                      {resultadoTestMp.advertencias && resultadoTestMp.advertencias.length > 0 && (
+                        <ul className="list-disc pl-4 space-y-1 text-[11px] text-amber-900 bg-amber-50/90 border border-amber-200 rounded-xl p-2.5">
+                          {resultadoTestMp.advertencias.map((adv, idx) => (
+                            <li key={idx}>{adv}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Efectivo en Mostrador */}

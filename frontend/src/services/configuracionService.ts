@@ -44,6 +44,8 @@ export interface ConfiguracionGeneral {
   mercadoPagoModo: 'sandbox' | 'produccion';
   mercadoPagoPublicKey: string;
   mercadoPagoAccessToken: string;
+  mercadoPagoWebhookUrl?: string;
+  mercadoPagoWebhookSecret?: string;
   cuotasSinInteres: number; // ej. 3, 6
   
   efectivoHabilitado: boolean;
@@ -225,8 +227,10 @@ Tus datos personales y ficha dermatológica se utilizan exclusivamente para brin
 
   mercadoPagoHabilitado: true,
   mercadoPagoModo: 'sandbox',
-  mercadoPagoPublicKey: 'TEST-33924701-a18c-449e-bdf1-030ec6060c1d',
-  mercadoPagoAccessToken: 'TEST-4882199042940822-110309-88065fbd7e4ba398246bc6ce1ba395f1-33924701',
+  mercadoPagoPublicKey: '',
+  mercadoPagoAccessToken: '',
+  mercadoPagoWebhookUrl: '',
+  mercadoPagoWebhookSecret: '',
   cuotasSinInteres: 3,
 
   efectivoHabilitado: true,
