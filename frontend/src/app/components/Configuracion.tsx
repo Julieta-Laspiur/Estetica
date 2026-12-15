@@ -35,7 +35,9 @@ import {
   Minimize2,
   Bot,
   EyeOff,
-  RefreshCw
+  RefreshCw,
+  ChevronDown,
+  type LucideIcon
 } from 'lucide-react';
 import {
   configuracionService,
@@ -56,6 +58,90 @@ interface ConfiguracionProps {
 }
 
 type TabSeccion = 'identidad' | 'banner' | 'agenda' | 'politicas' | 'pagos' | 'tienda' | 'fidelizacion' | 'ia' | 'backup';
+
+interface SeccionConfigItem {
+  id: TabSeccion;
+  label: string;
+  descripcion: string;
+  icon: LucideIcon;
+}
+
+interface GrupoConfiguracion {
+  categoria: string;
+  secciones: SeccionConfigItem[];
+}
+
+const GRUPOS_CONFIGURACION: GrupoConfiguracion[] = [
+  {
+    categoria: 'Marca y Web',
+    secciones: [
+      {
+        id: 'identidad',
+        label: 'Logo & Nombre de Cabecera',
+        descripcion: 'Logos, nombre, contacto y redes sociales',
+        icon: Building2,
+      },
+      {
+        id: 'banner',
+        label: 'Banners Web & Portada',
+        descripcion: 'Textos, foto de fondo y avisos promocionales',
+        icon: Megaphone,
+      },
+    ],
+  },
+  {
+    categoria: 'Negocio y Ventas',
+    secciones: [
+      {
+        id: 'agenda',
+        label: 'Horarios & Turnos',
+        descripcion: 'Días laborales, franjas y capacidad',
+        icon: Clock,
+      },
+      {
+        id: 'politicas',
+        label: 'Políticas, Cancelación y Términos',
+        descripcion: 'Señas, avisos y términos legales',
+        icon: ShieldAlert,
+      },
+      {
+        id: 'pagos',
+        label: 'Pasarelas & Cobros',
+        descripcion: 'Mercado Pago, transferencia y efectivo',
+        icon: CreditCard,
+      },
+      {
+        id: 'tienda',
+        label: 'Tienda & Envíos',
+        descripcion: 'Retiro en local, envíos y stock',
+        icon: ShoppingBag,
+      },
+      {
+        id: 'fidelizacion',
+        label: 'Fidelización (Estampitas)',
+        descripcion: 'Sellos por servicio y recompensas QR',
+        icon: Gift,
+      },
+    ],
+  },
+  {
+    categoria: 'Sistema e IA',
+    secciones: [
+      {
+        id: 'ia',
+        label: 'Inteligencia Artificial (Gemini & RAG)',
+        descripcion: 'Asistente virtual, API Key y catálogo',
+        icon: Bot,
+      },
+      {
+        id: 'backup',
+        label: 'Respaldo & Auditoría',
+        descripcion: 'Exportar configuración e historial',
+        icon: Database,
+      },
+    ],
+  },
+];
 
 // Logos Rectangulares predefinidos para la cabecera superior (fotos horizontales)
 const LOGOS_RECTANGULARES_PREDEFINIDOS = [
@@ -120,6 +206,8 @@ const LOGOS_SECUNDARIOS_PREDEFINIDOS = [
 export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
   const [config, setConfig] = useState<ConfiguracionGeneral>(() => configuracionService.get());
   const [activeTab, setActiveTab] = useState<TabSeccion>('identidad');
+  const [menuSeccionesAbierto, setMenuSeccionesAbierto] = useState(false);
+  const menuSeccionesRef = useRef<HTMLDivElement | null>(null);
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
 
@@ -169,6 +257,30 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
       mounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!menuSeccionesAbierto) return;
+    const handleClickAfuera = (event: MouseEvent) => {
+      if (menuSeccionesRef.current && !menuSeccionesRef.current.contains(event.target as Node)) {
+        setMenuSeccionesAbierto(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuSeccionesAbierto(false);
+    };
+    document.addEventListener('mousedown', handleClickAfuera);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickAfuera);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [menuSeccionesAbierto]);
+
+  const grupoActual =
+    GRUPOS_CONFIGURACION.find(g => g.secciones.some(s => s.id === activeTab)) || GRUPOS_CONFIGURACION[0];
+  const seccionActual =
+    grupoActual.secciones.find(s => s.id === activeTab) || GRUPOS_CONFIGURACION[0].secciones[0];
+  const IconoSeccionActual = seccionActual.icon;
 
   const mostrarFeedback = (msg: string) => {
     setMensajeExito(msg);
@@ -416,37 +528,123 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
         </div>
       </div>
 
-      {/* Selector de Pestañas / Subsecciones */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-2 scrollbar-none border-b border-[#EDE8E1]">
-        {[
-          { id: 'identidad', label: 'Logo & Nombre de Cabecera', icon: Building2 },
-          { id: 'banner', label: 'Banners Web & Portada', icon: Megaphone },
-          { id: 'agenda', label: 'Horarios & Turnos', icon: Clock },
-          { id: 'politicas', label: 'Políticas & Cancelación', icon: ShieldAlert },
-          { id: 'pagos', label: 'Pasarelas & Cobros', icon: CreditCard },
-          { id: 'tienda', label: 'Tienda & Envíos', icon: ShoppingBag },
-          { id: 'fidelizacion', label: 'Fidelización (Estampitas)', icon: Gift },
-          { id: 'ia', label: 'Inteligencia Artificial (Gemini & RAG)', icon: Bot },
-          { id: 'backup', label: 'Respaldo & Auditoría', icon: Database },
-        ].map(tab => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id as TabSeccion)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                isActive
-                  ? 'bg-[#3C3530] text-white shadow-xs'
-                  : 'bg-[#FAF8F5] text-[#5A524A] hover:bg-[#EDE8E1] hover:text-[#2A2825]'
+      {/* Selector Desplegable por Categorías */}
+      <div ref={menuSeccionesRef} className="relative">
+        <button
+          type="button"
+          onClick={() => setMenuSeccionesAbierto(prev => !prev)}
+          aria-expanded={menuSeccionesAbierto}
+          aria-haspopup="menu"
+          className={`w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl border bg-white text-left transition-all shadow-xs ${
+            menuSeccionesAbierto
+              ? 'border-[#7A3B3B] ring-2 ring-[#7A3B3B]/15'
+              : 'border-[#EDE8E1] hover:border-[#D5C9BC] hover:bg-[#FAF8F5]/60'
+          }`}
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#3C3530] text-white flex items-center justify-center shrink-0 shadow-xs">
+              <IconoSeccionActual className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#FAF2F2] text-[#7A3B3B] border border-[#F0DADA]">
+                  {grupoActual.categoria}
+                </span>
+                <span className="text-sm sm:text-base font-bold text-[#2A2825] truncate">
+                  {seccionActual.label}
+                </span>
+              </div>
+              <p className="text-xs text-[#8A7F74] truncate mt-0.5">
+                {seccionActual.descripcion}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg bg-[#FAF8F5] border border-[#EDE8E1] text-[11px] font-semibold text-[#5A524A]">
+              Cambiar sección
+            </span>
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
+                menuSeccionesAbierto ? 'bg-[#7A3B3B] text-white' : 'bg-[#FAF8F5] text-[#5A524A]'
               }`}
             >
-              <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-[#EDE8E1]' : 'text-[#8A7F74]'}`} />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+              <ChevronDown
+                className={`w-4 h-4 transition-transform duration-200 ${menuSeccionesAbierto ? 'rotate-180' : ''}`}
+              />
+            </div>
+          </div>
+        </button>
+
+        {menuSeccionesAbierto && (
+          <div
+            role="menu"
+            className="absolute left-0 right-0 mt-2 z-30 bg-white border border-[#EDE8E1] rounded-3xl shadow-xl p-4 sm:p-5 max-h-[75vh] overflow-y-auto"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {GRUPOS_CONFIGURACION.map(grupo => (
+                <div key={grupo.categoria} className="space-y-2">
+                  <div className="flex items-center justify-between pb-2 border-b border-[#EDE8E1]">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#7A3B3B]">
+                      {grupo.categoria}
+                    </span>
+                    <span className="text-[10px] font-semibold text-[#8A7F74] bg-[#FAF8F5] px-2 py-0.5 rounded-full border border-[#EDE8E1]">
+                      {grupo.secciones.length}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {grupo.secciones.map(seccion => {
+                      const Icon = seccion.icon;
+                      const isActive = activeTab === seccion.id;
+                      return (
+                        <button
+                          key={seccion.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setActiveTab(seccion.id);
+                            setMenuSeccionesAbierto(false);
+                          }}
+                          className={`w-full flex items-start gap-3 p-2.5 rounded-xl text-left transition-all ${
+                            isActive
+                              ? 'bg-[#3C3530] text-white shadow-xs'
+                              : 'bg-[#FAF8F5]/70 text-[#2A2825] hover:bg-[#EDE8E1]/70'
+                          }`}
+                        >
+                          <div
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                              isActive
+                                ? 'bg-white/15 text-[#EDE8E1]'
+                                : 'bg-white border border-[#EDE8E1] text-[#7A3B3B]'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold leading-snug">
+                                {seccion.label}
+                              </span>
+                              {isActive && <Check className="w-3.5 h-3.5 text-[#EDE8E1] shrink-0" />}
+                            </div>
+                            <p
+                              className={`text-[11px] leading-snug mt-0.5 ${
+                                isActive ? 'text-[#D6CEC5]' : 'text-[#8A7F74]'
+                              }`}
+                            >
+                              {seccion.descripcion}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Contenido de Cada Pestaña */}
