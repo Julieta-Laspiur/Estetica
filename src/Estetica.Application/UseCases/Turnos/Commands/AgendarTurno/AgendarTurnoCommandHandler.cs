@@ -84,6 +84,15 @@ public class AgendarTurnoCommandHandler : IRequestHandler<AgendarTurnoCommand, T
             throw new BusinessRuleException("El profesional seleccionado ya tiene un turno asignado en ese rango horario.");
         }
 
+        // Regla HU-03: Un cliente no puede poseer turnos superpuestos
+        var clienteDisponible = await _unitOfWork.Turnos.IsClienteAvailableAsync(
+            request.UsuarioId, request.FechaHoraInicio, fechaHoraFin, null, cancellationToken);
+
+        if (!clienteDisponible)
+        {
+            throw new BusinessRuleException("Ya tenés un turno agendado en ese rango horario. Un cliente no puede poseer turnos superpuestos.");
+        }
+
         var turno = new Turno
         {
             UsuarioId = request.UsuarioId,

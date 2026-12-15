@@ -84,6 +84,15 @@ public class ReprogramarTurnoCommandHandler : IRequestHandler<ReprogramarTurnoCo
             throw new BusinessRuleException("El profesional no se encuentra disponible en el nuevo horario seleccionado.");
         }
 
+        // Regla HU-03: Un cliente no puede poseer turnos superpuestos al reprogramar
+        var clienteDisponible = await _unitOfWork.Turnos.IsClienteAvailableAsync(
+            turno.UsuarioId, request.NuevaFechaHoraInicio, nuevaFechaHoraFin, turno.TurnoId, cancellationToken);
+
+        if (!clienteDisponible)
+        {
+            throw new BusinessRuleException("El cliente ya posee otro turno agendado en el nuevo rango horario seleccionado.");
+        }
+
         turno.FechaHoraInicio = request.NuevaFechaHoraInicio;
         turno.FechaHoraFin = nuevaFechaHoraFin;
         turno.CabinaId = cabinaId;

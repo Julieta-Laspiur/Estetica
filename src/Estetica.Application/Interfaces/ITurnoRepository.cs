@@ -14,4 +14,5 @@ public interface ITurnoRepository : IRepository<Turno>
     Task<Turno?> GetWithDetailsAsync(int turnoId, CancellationToken cancellationToken = default);
     Task<bool> IsCabinaAvailableAsync(int cabinaId, DateTime inicio, DateTime fin, int? excludeTurnoId = null, CancellationToken cancellationToken = default);
     Task<bool> IsProfesionalAvailableAsync(int profesionalId, DateTime inicio, DateTime fin, int? excludeTurnoId = null, CancellationToken cancellationToken = default);
+    Task<bool> IsClienteAvailableAsync(int usuarioId, DateTime inicio, DateTime fin, int? excludeTurnoId = null, CancellationToken cancellationToken = default);
 }

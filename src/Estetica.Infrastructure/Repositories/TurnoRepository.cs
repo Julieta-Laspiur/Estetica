@@ -142,4 +142,17 @@ public class TurnoRepository : Repository<Turno>, ITurnoRepository
             (!excludeTurnoId.HasValue || t.TurnoId != excludeTurnoId.Value),
             cancellationToken);
     }
+
+    public async Task<bool> IsClienteAvailableAsync(int usuarioId, DateTime inicio, DateTime fin, int? excludeTurnoId = null, CancellationToken cancellationToken = default)
+    {
+        return !await _dbSet.AnyAsync(t =>
+            t.UsuarioId == usuarioId &&
+            t.Estado != EstadoTurno.Cancelado &&
+            t.Estado != EstadoTurno.Ausente &&
+            t.Estado != EstadoTurno.Bloqueado &&
+            t.FechaHoraInicio < fin &&
+            t.FechaHoraFin > inicio &&
+            (!excludeTurnoId.HasValue || t.TurnoId != excludeTurnoId.Value),
+            cancellationToken);
+    }
 }

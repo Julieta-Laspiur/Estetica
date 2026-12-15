@@ -302,12 +302,20 @@ public class TurnosController : ControllerBase
     }
 
     /// <summary>
-    /// Reservar un nuevo turno asociando cliente, profesional, cabina y servicios.
+    /// Reservar un nuevo turno asociando cliente, profesional, cabina y servicios. Validación anti-IDOR (RNF-03).
     /// </summary>
     [HttpPost("reservar")]
     public async Task<ActionResult<TurnoDto>> ReservarTurno([FromBody] AgendarTurnoCommand command)
     {
-        if (command.UsuarioId <= 0 && _currentUserService.UsuarioId.HasValue)
+        bool esStaff = _currentUserService.EstaEnRol("Administrador") ||
+                       _currentUserService.EstaEnRol("Recepcionista") ||
+                       _currentUserService.EstaEnRol("Profesional");
+
+        if (!esStaff && _currentUserService.UsuarioId.HasValue)
+        {
+            command = command with { UsuarioId = _currentUserService.UsuarioId.Value };
+        }
+        else if (command.UsuarioId <= 0 && _currentUserService.UsuarioId.HasValue)
         {
             command = command with { UsuarioId = _currentUserService.UsuarioId.Value };
         }
@@ -416,21 +424,55 @@ public class TurnosController : ControllerBase
     }
 
     /// <summary>
-    /// Obtener detalle completo de un turno por su identificador.
+    /// Obtener detalle completo de un turno por su identificador. Validación anti-IDOR (RNF-03).
     /// </summary>
     [HttpGet("{id:int}")]
     public async Task<ActionResult<TurnoDto>> GetTurnoById(int id)
     {
         var turno = await _mediator.Send(new GetTurnoByIdQuery(id));
+
+        bool esStaff = _currentUserService.EstaEnRol("Administrador") ||
+                       _currentUserService.EstaEnRol("Recepcionista") ||
+                       _currentUserService.EstaEnRol("Profesional");
+
+        if (!esStaff && _currentUserService.UsuarioId != turno.UsuarioId)
+        {
+            return Forbid();
+        }
+
         return Ok(turno);
     }
 
     /// <summary>
-    /// Listar los turnos de un cliente.
+    /// Listar los turnos del usuario autenticado actualmente (a partir del token JWT).
+    /// </summary>
+    [HttpGet("mis-turnos")]
+    public async Task<ActionResult<IReadOnlyList<TurnoDto>>> GetMisTurnos()
+    {
+        if (!_currentUserService.UsuarioId.HasValue)
+        {
+            return Unauthorized(new { message = "Debés iniciar sesión para consultar tus turnos." });
+        }
+
+        var turnos = await _mediator.Send(new GetTurnosPorUsuarioQuery(_currentUserService.UsuarioId.Value));
+        return Ok(turnos);
+    }
+
+    /// <summary>
+    /// Listar los turnos de un cliente. Validación anti-IDOR (RNF-03).
     /// </summary>
     [HttpGet("usuario/{usuarioId:int}")]
     public async Task<ActionResult<IReadOnlyList<TurnoDto>>> GetTurnosPorUsuario(int usuarioId)
     {
+        bool esStaff = _currentUserService.EstaEnRol("Administrador") ||
+                       _currentUserService.EstaEnRol("Recepcionista") ||
+                       _currentUserService.EstaEnRol("Profesional");
+
+        if (!esStaff && _currentUserService.UsuarioId != usuarioId)
+        {
+            return Forbid();
+        }
+
         var turnos = await _mediator.Send(new GetTurnosPorUsuarioQuery(usuarioId));
         return Ok(turnos);
     }
