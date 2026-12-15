@@ -34,6 +34,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<ConversacionIA> ConversacionesIA => Set<ConversacionIA>();
     public DbSet<ConfiguracionSistema> ConfiguracionesSistema => Set<ConfiguracionSistema>();
     public DbSet<BloqueoHorarioTemporal> BloqueosHorariosTemporales => Set<BloqueoHorarioTemporal>();
+    public DbSet<AuditoriaEvento> AuditoriaEventos => Set<AuditoriaEvento>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -79,6 +80,21 @@ public class ApplicationDbContext : DbContext
             entity.Property(b => b.Hora).HasMaxLength(5);
             entity.Property(b => b.SesionId).HasMaxLength(120);
         });
+        modelBuilder.Entity<AuditoriaEvento>(entity =>
+        {
+            entity.HasKey(a => a.AuditoriaId);
+            entity.Property(a => a.UsuarioEmail).HasMaxLength(200);
+            entity.Property(a => a.Accion).HasMaxLength(100);
+            entity.Property(a => a.Entidad).HasMaxLength(80);
+            entity.Property(a => a.EntidadId).HasMaxLength(60);
+            entity.HasIndex(a => a.Fecha);
+            entity.HasIndex(a => a.Accion);
+        });
+
+        // RNF-06: Control de concurrencia optimista nativo de PostgreSQL (columna de sistema xmin) para inventario
+        modelBuilder.Entity<Producto>()
+            .Property<uint>("xmin")
+            .IsRowVersion();
 
         // Claves primarias compuestas
         modelBuilder.Entity<TurnoServicio>()

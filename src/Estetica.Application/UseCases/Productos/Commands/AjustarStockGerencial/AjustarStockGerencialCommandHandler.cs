@@ -10,10 +10,17 @@ namespace Estetica.Application.UseCases.Productos.Commands.AjustarStockGerencial
 public class AjustarStockGerencialCommandHandler : IRequestHandler<AjustarStockGerencialCommand, StockMovimientoResultadoDto>
 {
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuditoriaService _auditoria;
+    private readonly ICurrentUserService _currentUserService;
 
-    public AjustarStockGerencialCommandHandler(IUnitOfWork unitOfWork)
+    public AjustarStockGerencialCommandHandler(
+        IUnitOfWork unitOfWork,
+        IAuditoriaService auditoria,
+        ICurrentUserService currentUserService)
     {
         _unitOfWork = unitOfWork;
+        _auditoria = auditoria;
+        _currentUserService = currentUserService;
     }
 
     public async Task<StockMovimientoResultadoDto> Handle(AjustarStockGerencialCommand request, CancellationToken cancellationToken)
@@ -98,6 +105,15 @@ public class AjustarStockGerencialCommandHandler : IRequestHandler<AjustarStockG
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await _auditoria.RegistrarEventoAsync(
+            "AJUSTE_STOCK",
+            "Producto",
+            producto.ProductoId.ToString(),
+            $"Producto '{producto.Nombre}': {tipoDescripcion}. Stock anterior: {stockAnterior} -> Stock nuevo: {nuevoStock}. Motivo: {request.Motivo ?? "-"}.",
+            _currentUserService.UsuarioId,
+            _currentUserService.Email,
+            cancellationToken);
 
         return new StockMovimientoResultadoDto
         {

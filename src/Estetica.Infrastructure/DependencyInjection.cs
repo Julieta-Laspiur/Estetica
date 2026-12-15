@@ -37,6 +37,7 @@ public static class DependencyInjection
         services.AddScoped<IPasarelaPagoService, PasarelaPagoService>();
         services.AddScoped<IIAService, IAService>();
         services.AddScoped<IQrCodeGeneratorService, QrCodeGeneratorService>();
+        services.AddScoped<IAuditoriaService, AuditoriaService>();
 
         return services;
     }

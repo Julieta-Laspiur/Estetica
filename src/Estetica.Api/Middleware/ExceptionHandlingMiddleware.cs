@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Estetica.Application.Common.Exceptions;
 using Estetica.Domain.Exceptions;
+using Microsoft.EntityFrameworkCore;
 
 namespace Estetica.Api.Middleware;
 
@@ -45,6 +46,19 @@ public class ExceptionHandlingMiddleware
                 timestamp = DateTime.UtcNow
             };
             return context.Response.WriteAsync(JsonSerializer.Serialize(valResponse));
+        }
+
+        if (exception is DbUpdateConcurrencyException)
+        {
+            context.Response.StatusCode = (int)HttpStatusCode.Conflict;
+            var conflictResponse = new
+            {
+                status = (int)HttpStatusCode.Conflict,
+                error = "ConcurrencyConflict",
+                message = "El inventario o recurso fue modificado por otra operación simultánea. Por favor actualizá e intentá nuevamente.",
+                timestamp = DateTime.UtcNow
+            };
+            return context.Response.WriteAsync(JsonSerializer.Serialize(conflictResponse));
         }
 
         var statusCode = exception switch

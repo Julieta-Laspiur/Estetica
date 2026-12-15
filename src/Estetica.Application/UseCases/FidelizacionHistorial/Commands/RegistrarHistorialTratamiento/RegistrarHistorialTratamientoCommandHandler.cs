@@ -9,10 +9,17 @@ namespace Estetica.Application.UseCases.FidelizacionHistorial.Commands.Registrar
 public class RegistrarHistorialTratamientoCommandHandler : IRequestHandler<RegistrarHistorialTratamientoCommand, HistorialTratamientoDto>
 {
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuditoriaService _auditoria;
+    private readonly ICurrentUserService _currentUserService;
 
-    public RegistrarHistorialTratamientoCommandHandler(IUnitOfWork unitOfWork)
+    public RegistrarHistorialTratamientoCommandHandler(
+        IUnitOfWork unitOfWork,
+        IAuditoriaService auditoria,
+        ICurrentUserService currentUserService)
     {
         _unitOfWork = unitOfWork;
+        _auditoria = auditoria;
+        _currentUserService = currentUserService;
     }
 
     public async Task<HistorialTratamientoDto> Handle(RegistrarHistorialTratamientoCommand request, CancellationToken cancellationToken)
@@ -50,6 +57,15 @@ public class RegistrarHistorialTratamientoCommandHandler : IRequestHandler<Regis
 
         await _unitOfWork.HistorialesTratamiento.AddAsync(historial, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await _auditoria.RegistrarEventoAsync(
+            "HISTORIAL_CLINICO",
+            "HistorialTratamiento",
+            historial.HistorialId.ToString(),
+            $"Registro evolutivo asentado para cliente #{usuario.UsuarioId} por profesional #{profesional.ProfesionalId} (TurnoId: {historial.TurnoId}).",
+            _currentUserService.UsuarioId,
+            _currentUserService.Email,
+            cancellationToken);
 
         return new HistorialTratamientoDto
         {
