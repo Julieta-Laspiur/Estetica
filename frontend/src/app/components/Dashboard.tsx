@@ -38,6 +38,7 @@ import {
   productosApi,
   notificacionesApi,
   ordenesApi,
+  fidelizacionApi,
   type TurnoDto,
   type UsuarioDetalleDto,
   type ServicioDto,
@@ -72,10 +73,13 @@ export function Dashboard({ onNavigate }: DashboardProps = {}) {
 
   // Modal para ver los clientes nuevos del mes
   const [showModalNuevosClientes, setShowModalNuevosClientes] = useState(false);
+  const [ultimaSincronizacion, setUltimaSincronizacion] = useState<Date>(() => new Date());
 
-  // Cargar datos consolidados
-  const cargarDatosDashboard = async () => {
-    setLoading(true);
+  // Cargar datos consolidados (soporta actualización silenciosa en vivo cada 15s - HU-16)
+  const cargarDatosDashboard = async (silencioso: boolean = false) => {
+    if (!silencioso) {
+      setLoading(true);
+    }
     try {
       // 1. Cargar turnos (API + reservas locales cliente)
       const turnosPromise = turnosApi.getTurnos().catch(() => []).then(apiTurnos => {
@@ -110,7 +114,7 @@ export function Dashboard({ onNavigate }: DashboardProps = {}) {
       // 3. Cargar notificaciones de la API
       const notificacionesPromise = notificacionesApi.getAlertasAdmin().catch(() => []);
 
-      const [turnosData, clientesData, serviciosData, stockData, ordenesData, notifData] =
+      const [turnosData, clientesData, serviciosData, stockData, ordenesData, notifData, qrsApi] =
         await Promise.all([
           turnosPromise,
           usuariosApi.getClientes().catch(() => []),
@@ -118,6 +122,7 @@ export function Dashboard({ onNavigate }: DashboardProps = {}) {
           productosApi.getBajoStock().catch(() => []),
           ordenesPromise,
           notificacionesPromise,
+          fidelizacionApi.getQrsPendientes().catch(() => []),
         ]);
 
       setTurnos(turnosData);
@@ -125,6 +130,8 @@ export function Dashboard({ onNavigate }: DashboardProps = {}) {
       setServicios(serviciosData);
       setAlertasStock(stockData);
       setOrdenes(ordenesData);
+      setQrsPendientesCount(Math.max(Array.isArray(qrsApi) ? qrsApi.length : 0, lealtadService.getPendientes().length));
+      setUltimaSincronizacion(new Date());
 
       // Si la API aún no tiene notificaciones sembradas en DB, armamos alertas contextuales en vivo
       if (notifData && notifData.length > 0) {
@@ -204,29 +211,42 @@ export function Dashboard({ onNavigate }: DashboardProps = {}) {
     } catch (err) {
       console.error('Error al cargar datos consolidados del dashboard:', err);
     } finally {
-      setLoading(false);
+      if (!silencioso) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    cargarDatosDashboard();
+    void cargarDatosDashboard(false);
 
     const handleQrs = () => {
       setQrsPendientesCount(lealtadService.getPendientes().length);
     };
+    const handleReloadSilencioso = () => {
+      void cargarDatosDashboard(true);
+    };
+
+    // HU-16: Actualización automática en vivo de alertas y métricas cada 15s sin recargar la página
+    const liveInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void cargarDatosDashboard(true);
+      }
+    }, 15000);
 
     window.addEventListener(EVENTO_QR_SOLICITUD_CREADA, handleQrs);
     window.addEventListener(EVENTO_ESTAMPITA_ACREDITADA, handleQrs);
     window.addEventListener('estetica_qr_solicitud_actualizada', handleQrs);
-    window.addEventListener('estetica_turno_creado', cargarDatosDashboard);
-    window.addEventListener('storage', cargarDatosDashboard);
+    window.addEventListener('estetica_turno_creado', handleReloadSilencioso);
+    window.addEventListener('storage', handleReloadSilencioso);
 
     return () => {
+      clearInterval(liveInterval);
       window.removeEventListener(EVENTO_QR_SOLICITUD_CREADA, handleQrs);
       window.removeEventListener(EVENTO_ESTAMPITA_ACREDITADA, handleQrs);
       window.removeEventListener('estetica_qr_solicitud_actualizada', handleQrs);
-      window.removeEventListener('estetica_turno_creado', cargarDatosDashboard);
-      window.removeEventListener('storage', cargarDatosDashboard);
+      window.removeEventListener('estetica_turno_creado', handleReloadSilencioso);
+      window.removeEventListener('storage', handleReloadSilencioso);
     };
   }, []);
 
@@ -368,10 +388,10 @@ export function Dashboard({ onNavigate }: DashboardProps = {}) {
         <div className="flex items-center gap-3">
           <div className="text-right hidden md:block">
             <span className="text-[11px] font-semibold text-[#8A7F74]">Última sincronización</span>
-            <p className="text-xs font-bold text-[#3C3530]">{ahora.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })} hs</p>
+            <p className="text-xs font-bold text-[#3C3530]">{ultimaSincronizacion.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} hs</p>
           </div>
           <button
-            onClick={cargarDatosDashboard}
+            onClick={() => void cargarDatosDashboard(false)}
             disabled={loading}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#EDE8E1] bg-[#FAF8F5] hover:bg-[#F3EFEA] text-[#3C3530] font-semibold text-xs transition-colors shadow-2xs"
             title="Sincronizar métricas"
@@ -796,9 +816,15 @@ export function Dashboard({ onNavigate }: DashboardProps = {}) {
       <div className="bg-white border border-[#EDE8E1] rounded-3xl p-6 sm:p-7 shadow-xs space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#EDE8E1] pb-4">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-bold bg-[#FAF0ED] text-[#7A3B3B] border border-[#E8D5CE] mb-1.5">
-              <Bell className="w-3.5 h-3.5" />
-              <span>Monitor Centralizado de Eventos</span>
+            <div className="flex items-center flex-wrap gap-2 mb-1.5">
+              <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-bold bg-[#FAF0ED] text-[#7A3B3B] border border-[#E8D5CE]">
+                <Bell className="w-3.5 h-3.5" />
+                <span>Monitor Centralizado de Eventos</span>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>En vivo · Auto 15s</span>
+              </span>
             </div>
             <h2 className="text-xl font-bold text-[#2A2825] flex items-center gap-2">
               <span>Feed de Actividades y Alertas del Sistema</span>
