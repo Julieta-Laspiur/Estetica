@@ -22,6 +22,7 @@ export interface ProductoCarrito {
   precio: number;
   cantidad: number;
   imagen: string;
+  stockDisponible?: number;
 }
 
 export interface WishlistItem {

@@ -102,10 +102,10 @@ export const authApi = {
     return data;
   },
 
-  register: async (nombre: string, apellido: string, email: string, telefono: string, password: string, rol = 0): Promise<AuthResponse> => {
+  register: async (nombre: string, apellido: string, email: string, telefono: string, password: string, rol = 0, aceptoTerminos = false): Promise<AuthResponse> => {
     const data = await request<AuthResponse>('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ nombre, apellido, email, telefono, password, rol }),
+      body: JSON.stringify({ nombre, apellido, email, telefono, password, rol, aceptoTerminos }),
     });
     data.usuario = normalizeUserRole(data.usuario);
     localStorage.setItem('estetica_token', data.token);
@@ -919,12 +919,98 @@ export interface OrdenCompraDto {
   detalles: DetalleOrdenDto[];
 }
 
+export interface ItemCarritoApiDto {
+  itemCarritoId: number;
+  productoId: number;
+  nombreProducto: string;
+  marca: string;
+  imagenUrl?: string;
+  stockActual: number;
+  precioUnitario: number;
+  cantidad: number;
+  subtotal: number;
+}
+
+export interface CarritoApiDto {
+  carritoId: number;
+  usuarioId: number;
+  fechaCreacion: string;
+  items: ItemCarritoApiDto[];
+  total: number;
+}
+
+export interface CuponDescuentoDto {
+  codigo: string;
+  descuento: number;
+  totalOriginal: number;
+  totalConDescuento: number;
+  mensaje: string;
+}
+
+export interface CuponDisponibleDto {
+  cuponId: number;
+  codigo: string;
+  descuento: number;
+  esPorcentaje: boolean;
+  fechaExpiracion: string;
+}
+
+export const carritoApi = {
+  getMiCarrito: (): Promise<CarritoApiDto> => {
+    return request<CarritoApiDto>('/carrito');
+  },
+
+  agregarItem: (productoId: number, cantidad: number = 1, usuarioId: number = 0): Promise<CarritoApiDto> => {
+    return request<CarritoApiDto>('/carrito/items', {
+      method: 'POST',
+      body: JSON.stringify({ usuarioId, productoId, cantidad }),
+    });
+  },
+
+  actualizarCantidad: (productoId: number, cantidad: number): Promise<CarritoApiDto> => {
+    return request<CarritoApiDto>(`/carrito/items/${productoId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ cantidad }),
+    });
+  },
+
+  quitarItem: (productoId: number, cantidadAQuitar?: number, usuarioId: number = 0): Promise<CarritoApiDto> => {
+    return request<CarritoApiDto>('/carrito/items', {
+      method: 'DELETE',
+      body: JSON.stringify({ usuarioId, productoId, cantidadAQuitar }),
+    });
+  },
+
+  vaciar: (): Promise<null> => {
+    return request<null>('/carrito', { method: 'DELETE' });
+  },
+
+  sincronizar: (items: { productoId: number; cantidad: number }[]): Promise<CarritoApiDto> => {
+    return request<CarritoApiDto>('/carrito/sincronizar', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    });
+  },
+
+  aplicarCupon: (codigoCupon: string, totalOriginal: number, usuarioId: number = 0): Promise<CuponDescuentoDto> => {
+    return request<CuponDescuentoDto>('/carrito/cupon', {
+      method: 'POST',
+      body: JSON.stringify({ usuarioId, codigoCupon, totalOriginal }),
+    });
+  },
+
+  getMisCupones: (): Promise<CuponDisponibleDto[]> => {
+    return request<CuponDisponibleDto[]>('/carrito/mis-cupones');
+  },
+};
+
 export const ordenesApi = {
   checkoutDirecto: (data: {
     usuarioId?: number;
     items: { productoId: number; cantidad: number }[];
     costoEnvio?: number;
     descuento?: number;
+    codigoCupon?: string;
   }): Promise<OrdenCompraDto> => {
     return request<OrdenCompraDto>('/carrito/checkout-directo', {
       method: 'POST',

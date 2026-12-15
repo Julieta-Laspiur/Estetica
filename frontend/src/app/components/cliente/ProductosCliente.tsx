@@ -19,7 +19,7 @@ interface Producto {
 }
 
 interface ProductosClienteProps {
-    onAddToCart: (productId: string, itemData?: { nombre: string; marca: string; precio: number; imagen?: string }, quantity?: number) => void;
+    onAddToCart: (productId: string, itemData?: { nombre: string; marca: string; precio: number; imagen?: string; stockDisponible?: number }, quantity?: number) => void;
     wishlistIds?: string[];
     onToggleWishlist?: (productId: string, itemData?: { nombre: string; marca: string; precio: number; imagenUrl?: string; descripcion?: string }) => void;
     searchQuery?: string;
@@ -526,19 +526,22 @@ export function ProductosCliente({
                                                 </button>
 
                                                 <button
+                                                    disabled={producto.stock <= 0}
                                                     onClick={(e) => {
                                                         e.stopPropagation();
+                                                        if (producto.stock <= 0) return;
                                                         onAddToCart(producto.id, {
                                                             nombre: producto.nombre,
                                                             marca: producto.marca,
                                                             precio: producto.precio,
-                                                            imagen: producto.imagenUrl || '🧴'
+                                                            imagen: producto.imagenUrl || '🧴',
+                                                            stockDisponible: producto.stock,
                                                         }, 1);
                                                     }}
-                                                    className="col-span-3 bg-[#3C3530] hover:bg-[#7A3B3B] text-white py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 text-xs font-semibold shadow-xs"
+                                                    className="col-span-3 bg-[#3C3530] hover:bg-[#7A3B3B] text-white py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 text-xs font-semibold shadow-xs disabled:opacity-40 disabled:cursor-not-allowed"
                                                 >
                                                     <ShoppingCart className="w-3.5 h-3.5" />
-                                                    <span>Agregar</span>
+                                                    <span>{producto.stock <= 0 ? 'Sin stock' : 'Agregar'}</span>
                                                 </button>
                                             </div>
                                         </div>

@@ -3,9 +3,16 @@ import {
     Trash2, Plus, Minus, ShoppingBag, ShieldCheck, Truck, Sparkles,
     ArrowRight, Package, CheckCircle, ExternalLink, RotateCcw,
     Clock, AlertTriangle, FileText, Store, MapPin, CreditCard,
-    Building2, Banknote, Check, Copy, CheckCheck, MessageCircle
+    Building2, Banknote, Check, Copy, CheckCheck, MessageCircle,
+    Tag, X, Loader2
 } from 'lucide-react';
-import type { AuthUser } from '../../../services/api';
+import {
+    productosApi,
+    carritoApi,
+    type AuthUser,
+    type CuponDescuentoDto,
+    type CuponDisponibleDto
+} from '../../../services/api';
 import { configuracionService } from '../../../services/configuracionService';
 
 interface ProductoCarrito {
@@ -15,6 +22,7 @@ interface ProductoCarrito {
     precio: number;
     cantidad: number;
     imagen: string;
+    stockDisponible?: number;
 }
 
 export interface DatosEntregaCarrito {
@@ -22,6 +30,8 @@ export interface DatosEntregaCarrito {
     costoEnvio: number;
     direccion?: string;
     metodoPago?: 'mercadopago' | 'transferencia' | 'efectivo';
+    codigoCupon?: string;
+    descuentoCupon?: number;
 }
 
 interface CarritoProps {
@@ -41,6 +51,46 @@ export function Carrito({ items, currentUser, onUpdateQuantity, onRemoveItem, on
     const [direccionEnvio, setDireccionEnvio] = useState<string>('');
     const [metodoPago, setMetodoPago] = useState<'mercadopago' | 'transferencia' | 'efectivo'>('mercadopago');
     const [copiadoTipo, setCopiadoTipo] = useState<string | null>(null);
+
+    // Control de stock real en tiempo real (HU-08)
+    const [stockPorProducto, setStockPorProducto] = useState<Record<string, number>>({});
+
+    // Estado de cupones de descuento (HU-13 / Tabla Cupon)
+    const [codigoCuponInput, setCodigoCuponInput] = useState('');
+    const [cuponAplicado, setCuponAplicado] = useState<CuponDescuentoDto | null>(null);
+    const [cuponesDisponibles, setCuponesDisponibles] = useState<CuponDisponibleDto[]>([]);
+    const [aplicandoCupon, setAplicandoCupon] = useState(false);
+    const [errorCupon, setErrorCupon] = useState<string | null>(null);
+
+    useEffect(() => {
+        let mounted = true;
+        productosApi.getProductos()
+            .then(prods => {
+                if (!mounted || !Array.isArray(prods)) return;
+                const mapa: Record<string, number> = {};
+                prods.forEach(p => {
+                    mapa[String(p.productoId)] = p.stockActual;
+                });
+                setStockPorProducto(mapa);
+            })
+            .catch(() => {});
+
+        if (currentUser) {
+            carritoApi.getMisCupones()
+                .then(lista => {
+                    if (mounted && Array.isArray(lista)) {
+                        setCuponesDisponibles(lista);
+                    }
+                })
+                .catch(() => {});
+        } else {
+            setCuponesDisponibles([]);
+        }
+
+        return () => {
+            mounted = false;
+        };
+    }, [currentUser?.usuarioId]);
 
     const handleCopiarTexto = (texto: string, tipo: string) => {
         navigator.clipboard.writeText(texto);
@@ -94,8 +144,64 @@ export function Carrito({ items, currentUser, onUpdateQuantity, onRemoveItem, on
     const descuentoEfectivoMonto = (metodoPago === 'efectivo' && descuentoEfectivoPct > 0)
         ? Math.round((subtotal * descuentoEfectivoPct) / 100)
         : 0;
-        
-    const total = Math.max(0, subtotal - descuentoEfectivoMonto + envio);
+
+    // Descuento por cupón validado en el backend
+    const descuentoCuponMonto = cuponAplicado
+        ? Math.min(subtotal, Math.round(cuponAplicado.descuento))
+        : 0;
+
+    const total = Math.max(0, subtotal - descuentoEfectivoMonto - descuentoCuponMonto + envio);
+
+    const getStockMaximo = (item: ProductoCarrito): number | undefined => {
+        if (stockPorProducto[item.id] !== undefined) return stockPorProducto[item.id];
+        return item.stockDisponible;
+    };
+
+    const hayExcesoStock = items.some(item => {
+        const max = getStockMaximo(item);
+        return max !== undefined && item.cantidad > max;
+    });
+
+    const handleAplicarCupon = async (codigoOverride?: string) => {
+        const codigo = (codigoOverride ?? codigoCuponInput).trim().toUpperCase();
+        if (!codigo) {
+            setErrorCupon('Ingresá un código de cupón.');
+            return;
+        }
+        if (!currentUser) {
+            setErrorCupon('Iniciá sesión para validar y aplicar cupones de descuento.');
+            return;
+        }
+
+        setAplicandoCupon(true);
+        setErrorCupon(null);
+        try {
+            const res = await carritoApi.aplicarCupon(codigo, subtotal, currentUser.usuarioId);
+            setCuponAplicado(res);
+            setCodigoCuponInput(res.codigo);
+        } catch (err: any) {
+            setCuponAplicado(null);
+            setErrorCupon(err?.message || 'El cupón ingresado no es válido o venció.');
+        } finally {
+            setAplicandoCupon(false);
+        }
+    };
+
+    // Recalcular el cupón automáticamente si cambia el subtotal (ej. al sumar o restar unidades)
+    useEffect(() => {
+        if (!cuponAplicado || !currentUser || subtotal <= 0) return;
+        let mounted = true;
+        carritoApi.aplicarCupon(cuponAplicado.codigo, subtotal, currentUser.usuarioId)
+            .then(res => {
+                if (mounted) setCuponAplicado(res);
+            })
+            .catch(() => {
+                if (mounted) setCuponAplicado(null);
+            });
+        return () => {
+            mounted = false;
+        };
+    }, [subtotal]);
 
     return (
         <div className="min-h-screen bg-[#F7F4F0] py-10 px-4 sm:px-6 lg:px-8">
@@ -255,41 +361,75 @@ export function Carrito({ items, currentUser, onUpdateQuantity, onRemoveItem, on
                                                         </div>
 
                                                         {/* Controles de Cantidad y Precio */}
-                                                        <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#F5F2EB]">
-                                                            {/* Selector de cantidad */}
-                                                            <div className="flex items-center border border-[#DDD5C8] rounded-xl overflow-hidden bg-[#FAF8F5]">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => onUpdateQuantity(item.id, item.cantidad - 1)}
-                                                                    disabled={item.cantidad <= 1}
-                                                                    className="p-2 text-[#5A524A] hover:bg-[#EDE8E1] hover:text-[#2A2825] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                                                                    aria-label="Disminuir cantidad"
-                                                                >
-                                                                    <Minus className="w-3.5 h-3.5" />
-                                                                </button>
-                                                                <span className="w-9 text-center font-bold text-xs sm:text-sm text-[#3C3530]">
-                                                                    {item.cantidad}
-                                                                </span>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => onUpdateQuantity(item.id, item.cantidad + 1)}
-                                                                    className="p-2 text-[#5A524A] hover:bg-[#EDE8E1] hover:text-[#2A2825] transition-colors"
-                                                                    aria-label="Aumentar cantidad"
-                                                                >
-                                                                    <Plus className="w-3.5 h-3.5" />
-                                                                </button>
-                                                            </div>
+                                                        {(() => {
+                                                            const stockMax = getStockMaximo(item);
+                                                            const alcanzoStockMax = stockMax !== undefined && item.cantidad >= stockMax;
+                                                            const excedeStock = stockMax !== undefined && item.cantidad > stockMax;
 
-                                                            {/* Precios */}
-                                                            <div className="text-right">
-                                                                <span className="text-[11px] text-[#8A7F74] block">
-                                                                    ${item.precio.toLocaleString('es-AR')} c/u
-                                                                </span>
-                                                                <span className="text-base sm:text-lg font-bold text-[#3C3530]">
-                                                                    ${(item.precio * item.cantidad).toLocaleString('es-AR')} ARS
-                                                                </span>
-                                                            </div>
-                                                        </div>
+                                                            return (
+                                                                <div className="pt-2 border-t border-[#F5F2EB] space-y-1.5">
+                                                                    <div className="flex items-center justify-between gap-3">
+                                                                        {/* Selector de cantidad con límite de stock real (HU-08) */}
+                                                                        <div className="flex items-center gap-2.5 flex-wrap">
+                                                                            <div className="flex items-center border border-[#DDD5C8] rounded-xl overflow-hidden bg-[#FAF8F5]">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => onUpdateQuantity(item.id, item.cantidad - 1)}
+                                                                                    disabled={item.cantidad <= 1}
+                                                                                    className="p-2 text-[#5A524A] hover:bg-[#EDE8E1] hover:text-[#2A2825] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                                                                                    aria-label="Disminuir cantidad"
+                                                                                >
+                                                                                    <Minus className="w-3.5 h-3.5" />
+                                                                                </button>
+                                                                                <span className="w-9 text-center font-bold text-xs sm:text-sm text-[#3C3530]">
+                                                                                    {item.cantidad}
+                                                                                </span>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => {
+                                                                                        if (!alcanzoStockMax) {
+                                                                                            onUpdateQuantity(item.id, item.cantidad + 1);
+                                                                                        }
+                                                                                    }}
+                                                                                    disabled={alcanzoStockMax}
+                                                                                    title={alcanzoStockMax ? `Stock máximo disponible: ${stockMax} u.` : 'Aumentar cantidad'}
+                                                                                    className="p-2 text-[#5A524A] hover:bg-[#EDE8E1] hover:text-[#2A2825] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                                                                                    aria-label="Aumentar cantidad"
+                                                                                >
+                                                                                    <Plus className="w-3.5 h-3.5" />
+                                                                                </button>
+                                                                            </div>
+
+                                                                            {stockMax !== undefined && (
+                                                                                <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                                                                                    excedeStock
+                                                                                        ? 'bg-red-100 text-red-700'
+                                                                                        : alcanzoStockMax
+                                                                                        ? 'bg-amber-100 text-amber-800'
+                                                                                        : 'bg-[#FAF8F5] text-[#8A7F74] border border-[#EDE8E1]'
+                                                                                }`}>
+                                                                                    {excedeStock
+                                                                                        ? `Supera stock (${stockMax} disp.)`
+                                                                                        : alcanzoStockMax
+                                                                                        ? `Máx. disponible (${stockMax} u.)`
+                                                                                        : `Stock: ${stockMax} u.`}
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+
+                                                                        {/* Precios */}
+                                                                        <div className="text-right">
+                                                                            <span className="text-[11px] text-[#8A7F74] block">
+                                                                                ${item.precio.toLocaleString('es-AR')} c/u
+                                                                            </span>
+                                                                            <span className="text-base sm:text-lg font-bold text-[#3C3530]">
+                                                                                ${(item.precio * item.cantidad).toLocaleString('es-AR')} ARS
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            );
+                                                        })()}
                                                     </div>
                                                 </div>
                                             </div>
@@ -544,6 +684,92 @@ export function Carrito({ items, currentUser, onUpdateQuantity, onRemoveItem, on
                                             )}
                                         </div>
 
+                                        {/* Cupón de Descuento (HU-13 / Tabla Cupon) */}
+                                        <div className="space-y-2.5 pt-2 border-t border-[#EDE8E1]">
+                                            <label className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#3C3530]">
+                                                <Tag className="w-3.5 h-3.5 text-[#7A3B3B]" />
+                                                <span>Cupón de Descuento</span>
+                                            </label>
+
+                                            {cuponAplicado ? (
+                                                <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <span className="font-mono text-xs font-bold text-emerald-900 block">
+                                                            {cuponAplicado.codigo}
+                                                        </span>
+                                                        <span className="text-[11px] text-emerald-700 block truncate">
+                                                            {cuponAplicado.mensaje}
+                                                        </span>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setCuponAplicado(null);
+                                                            setCodigoCuponInput('');
+                                                            setErrorCupon(null);
+                                                        }}
+                                                        className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-100 transition-colors shrink-0"
+                                                        title="Quitar cupón"
+                                                    >
+                                                        <X className="w-4 h-4" />
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <div className="space-y-2">
+                                                    <div className="flex gap-2">
+                                                        <input
+                                                            type="text"
+                                                            placeholder="Ej. PREMIO-ABC123"
+                                                            value={codigoCuponInput}
+                                                            onChange={(e) => {
+                                                                setCodigoCuponInput(e.target.value.toUpperCase());
+                                                                if (errorCupon) setErrorCupon(null);
+                                                            }}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === 'Enter') {
+                                                                    e.preventDefault();
+                                                                    void handleAplicarCupon();
+                                                                }
+                                                            }}
+                                                            className="flex-1 min-w-0 px-3 py-2 bg-[#FAF8F5] border border-[#EDE8E1] rounded-xl text-xs font-mono uppercase text-[#2A2825] focus:outline-none focus:ring-2 focus:ring-[#7A3B3B]"
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            disabled={aplicandoCupon || !codigoCuponInput.trim()}
+                                                            onClick={() => void handleAplicarCupon()}
+                                                            className="px-3.5 py-2 rounded-xl bg-[#3C3530] hover:bg-[#7A3B3B] text-white text-xs font-bold transition-colors disabled:opacity-50 flex items-center gap-1.5 shrink-0"
+                                                        >
+                                                            {aplicandoCupon ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Aplicar'}
+                                                        </button>
+                                                    </div>
+
+                                                    {errorCupon && (
+                                                        <p className="text-[11px] text-red-600 font-medium">{errorCupon}</p>
+                                                    )}
+
+                                                    {cuponesDisponibles.length > 0 && (
+                                                        <div className="pt-1 space-y-1.5">
+                                                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8A7F74] block">
+                                                                Tus cupones activos:
+                                                            </span>
+                                                            <div className="flex flex-wrap gap-1.5">
+                                                                {cuponesDisponibles.map(c => (
+                                                                    <button
+                                                                        key={c.cuponId}
+                                                                        type="button"
+                                                                        onClick={() => void handleAplicarCupon(c.codigo)}
+                                                                        className="px-2.5 py-1 rounded-lg bg-[#FAF0F0] border border-[#7A3B3B]/30 text-[#7A3B3B] hover:bg-[#7A3B3B] hover:text-white text-[11px] font-mono font-bold transition-colors"
+                                                                    >
+                                                                        {c.codigo} ({c.esPorcentaje ? `${c.descuento}% OFF` : `$${c.descuento.toLocaleString('es-AR')}`})
+                                                                    </button>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+
                                         <div className="space-y-3 pt-2 border-t border-[#EDE8E1] text-sm">
                                             <div className="flex justify-between text-[#5A524A]">
                                                 <span>Subtotal productos</span>
@@ -556,6 +782,13 @@ export function Carrito({ items, currentUser, onUpdateQuantity, onRemoveItem, on
                                                 <div className="flex justify-between text-emerald-700 items-center font-medium">
                                                     <span>Descuento Pago Efectivo ({descuentoEfectivoPct}%)</span>
                                                     <span>-${descuentoEfectivoMonto.toLocaleString('es-AR')} ARS</span>
+                                                </div>
+                                            )}
+
+                                            {descuentoCuponMonto > 0 && cuponAplicado && (
+                                                <div className="flex justify-between text-emerald-700 items-center font-medium">
+                                                    <span>Cupón ({cuponAplicado.codigo})</span>
+                                                    <span>-${descuentoCuponMonto.toLocaleString('es-AR')} ARS</span>
                                                 </div>
                                             )}
 
@@ -588,10 +821,25 @@ export function Carrito({ items, currentUser, onUpdateQuantity, onRemoveItem, on
                                             </div>
                                         </div>
 
+                                        {hayExcesoStock && (
+                                            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+                                                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                                                <span>Ajustá las cantidades de los productos marcados antes de finalizar la compra para no superar el stock disponible.</span>
+                                            </div>
+                                        )}
+
                                         {/* Botón de Checkout Dinámico */}
                                         <button
-                                            onClick={() => onCheckout({ tipoEntrega, costoEnvio: envio, direccion: direccionEnvio, metodoPago })}
-                                            className={`w-full text-white py-3.5 px-4 rounded-xl active:scale-[0.99] transition-all font-semibold text-sm shadow-xs flex items-center justify-center gap-2 ${
+                                            disabled={hayExcesoStock}
+                                            onClick={() => onCheckout({
+                                                tipoEntrega,
+                                                costoEnvio: envio,
+                                                direccion: direccionEnvio,
+                                                metodoPago,
+                                                codigoCupon: cuponAplicado?.codigo,
+                                                descuentoCupon: descuentoCuponMonto,
+                                            })}
+                                            className={`w-full text-white py-3.5 px-4 rounded-xl active:scale-[0.99] transition-all font-semibold text-sm shadow-xs flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${
                                                 metodoPago === 'mercadopago'
                                                     ? 'bg-[#009EE3] hover:bg-[#0081B9]'
                                                     : metodoPago === 'transferencia'

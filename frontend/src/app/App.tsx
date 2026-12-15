@@ -24,7 +24,7 @@ import { AuthPage } from './components/cliente/AuthPage';
 import { PerfilCliente } from './components/cliente/PerfilCliente';
 import { PanelProfesional } from './components/profesional/PanelProfesional';
 import { FloatingChatbotDrawer } from './components/FloatingChatbotDrawer';
-import { authApi, pagosApi, ordenesApi, type AuthUser } from '../services/api';
+import { authApi, pagosApi, ordenesApi, carritoApi, type AuthUser, type CarritoApiDto } from '../services/api';
 import { configuracionService } from '../services/configuracionService';
 import {
   clienteStorageService,
@@ -58,10 +58,56 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
 
+  const mapCarritoApiAProductos = (dto: CarritoApiDto): ProductoCarrito[] => {
+    return (dto.items || []).map(i => ({
+      id: String(i.productoId),
+      nombre: i.nombreProducto,
+      marca: i.marca || 'Estética',
+      precio: i.precioUnitario,
+      cantidad: i.cantidad,
+      imagen: i.imagenUrl || '🧴',
+      stockDisponible: i.stockActual,
+    }));
+  };
+
   // Sincronizar estado cuando cambia la cuenta autenticada (login, switch o logout)
   useEffect(() => {
     setWishlistItems(clienteStorageService.cargarWishlist(currentUser));
-    setCarritoItems(clienteStorageService.cargarCarrito(currentUser));
+    const localCart = clienteStorageService.cargarCarrito(currentUser);
+    setCarritoItems(localCart);
+
+    // Cargar carrito persistido en PostgreSQL (tablas Carritos/ItemsCarrito) para usuarios autenticados
+    if (currentUser && currentUser.rol !== 'Administrador' && authApi.isAuthenticated()) {
+      let mounted = true;
+      carritoApi.getMiCarrito()
+        .then(dto => {
+          if (!mounted) return;
+          const serverItems = mapCarritoApiAProductos(dto);
+          if (serverItems.length > 0) {
+            setCarritoItems(serverItems);
+            clienteStorageService.guardarCarrito(serverItems, currentUser);
+          } else if (localCart.length > 0) {
+            // Si había ítems locales recientes sin subir al servidor, sincronizarlos con PostgreSQL
+            const payload = localCart
+              .map(i => ({ productoId: Number(i.id), cantidad: i.cantidad }))
+              .filter(i => !Number.isNaN(i.productoId) && i.productoId > 0);
+            if (payload.length > 0) {
+              void carritoApi.sincronizar(payload).then(synced => {
+                if (!mounted) return;
+                const mapped = mapCarritoApiAProductos(synced);
+                setCarritoItems(mapped);
+                clienteStorageService.guardarCarrito(mapped, currentUser);
+              }).catch(() => {});
+            }
+          }
+        })
+        .catch(() => {
+          // Si no hay conexión al backend, mantiene el caché local con vigencia de 10 días
+        });
+      return () => {
+        mounted = false;
+      };
+    }
   }, [currentUser?.usuarioId, currentUser?.email]);
 
   // Sincronizar configuración global (logos, nombre, banners, horarios) desde PostgreSQL al cargar o cambiar sesión
@@ -219,24 +265,32 @@ export default function App() {
     setServicioParaReserva(null);
   };
 
-  const handleAddToCart = (productId: string, customItem?: { nombre: string; marca: string; precio: number; imagen?: string }, quantity = 1) => {
+  const handleAddToCart = (productId: string, customItem?: { nombre: string; marca: string; precio: number; imagen?: string; stockDisponible?: number }, quantity = 1) => {
     setCarritoItems(prev => {
       let nuevos: ProductoCarrito[];
       const existingItem = prev.find(item => item.id === productId);
+      const maxStock = customItem?.stockDisponible ?? existingItem?.stockDisponible;
+
       if (existingItem) {
+        const nuevaCant = maxStock !== undefined
+          ? Math.min(maxStock, existingItem.cantidad + quantity)
+          : existingItem.cantidad + quantity;
         nuevos = prev.map(item =>
           item.id === productId
-            ? { ...item, cantidad: item.cantidad + quantity }
+            ? { ...item, cantidad: nuevaCant, stockDisponible: maxStock ?? item.stockDisponible }
             : item
         );
       } else if (customItem) {
+        const cantInicial = maxStock !== undefined ? Math.min(maxStock, quantity) : quantity;
+        if (cantInicial <= 0) return prev;
         nuevos = [...prev, {
           id: productId,
           nombre: customItem.nombre,
           marca: customItem.marca,
           precio: customItem.precio,
-          cantidad: quantity,
-          imagen: customItem.imagen || '🧴'
+          cantidad: cantInicial,
+          imagen: customItem.imagen || '🧴',
+          stockDisponible: customItem.stockDisponible,
         }];
       } else {
         const productos = [
@@ -256,6 +310,20 @@ export default function App() {
       clienteStorageService.guardarCarrito(nuevos, currentUser);
       return nuevos;
     });
+
+    // Sincronizar con PostgreSQL (tablas Carritos/ItemsCarrito) si el cliente está autenticado
+    const prodIdNum = Number(productId);
+    if (currentUser && currentUser.rol !== 'Administrador' && !Number.isNaN(prodIdNum) && prodIdNum > 0) {
+      void carritoApi.agregarItem(prodIdNum, quantity, currentUser.usuarioId)
+        .then(dto => {
+          const mapped = mapCarritoApiAProductos(dto);
+          setCarritoItems(mapped);
+          clienteStorageService.guardarCarrito(mapped, currentUser);
+        })
+        .catch(err => {
+          console.warn('Aviso al sincronizar ítem del carrito con PostgreSQL:', err?.message);
+        });
+    }
   };
 
   const handleUpdateQuantity = (productId: string, newQuantity: number) => {
@@ -264,12 +332,31 @@ export default function App() {
       return;
     }
     setCarritoItems(prev => {
-      const nuevos = prev.map(item =>
-        item.id === productId ? { ...item, cantidad: newQuantity } : item
-      );
+      const nuevos = prev.map(item => {
+        if (item.id !== productId) return item;
+        const cantidadSegura = item.stockDisponible !== undefined
+          ? Math.min(item.stockDisponible, newQuantity)
+          : newQuantity;
+        return { ...item, cantidad: cantidadSegura };
+      });
       clienteStorageService.guardarCarrito(nuevos, currentUser);
       return nuevos;
     });
+
+    const prodIdNum = Number(productId);
+    if (currentUser && currentUser.rol !== 'Administrador' && !Number.isNaN(prodIdNum) && prodIdNum > 0) {
+      void carritoApi.actualizarCantidad(prodIdNum, newQuantity)
+        .then(dto => {
+          const mapped = mapCarritoApiAProductos(dto);
+          setCarritoItems(mapped);
+          clienteStorageService.guardarCarrito(mapped, currentUser);
+        })
+        .catch(err => {
+          if (err?.message) {
+            alert(err.message);
+          }
+        });
+    }
   };
 
   const handleRemoveItem = (productId: string) => {
@@ -278,12 +365,32 @@ export default function App() {
       clienteStorageService.guardarCarrito(nuevos, currentUser);
       return nuevos;
     });
+
+    const prodIdNum = Number(productId);
+    if (currentUser && currentUser.rol !== 'Administrador' && !Number.isNaN(prodIdNum) && prodIdNum > 0) {
+      void carritoApi.quitarItem(prodIdNum, undefined, currentUser.usuarioId)
+        .then(dto => {
+          const mapped = mapCarritoApiAProductos(dto);
+          setCarritoItems(mapped);
+          clienteStorageService.guardarCarrito(mapped, currentUser);
+        })
+        .catch(() => {});
+    }
   };
 
-  const handleCheckout = async (datosEntrega?: { tipoEntrega: 'retiro' | 'envio'; costoEnvio: number; direccion?: string; metodoPago?: 'mercadopago' | 'transferencia' | 'efectivo' }) => {
+  const handleCheckout = async (datosEntrega?: {
+    tipoEntrega: 'retiro' | 'envio';
+    costoEnvio: number;
+    direccion?: string;
+    metodoPago?: 'mercadopago' | 'transferencia' | 'efectivo';
+    codigoCupon?: string;
+    descuentoCupon?: number;
+  }) => {
     if (carritoItems.length > 0) {
       const tipo = datosEntrega?.tipoEntrega || 'retiro';
       const metodo = datosEntrega?.metodoPago || 'mercadopago';
+      const codigoCupon = datosEntrega?.codigoCupon?.trim() || undefined;
+      const descuentoCupon = Math.max(0, datosEntrega?.descuentoCupon || 0);
 
       if (metodo === 'mercadopago' && !currentUser) {
         alert('Por favor iniciá sesión con tu cuenta para poder pagar con Mercado Pago.');
@@ -297,12 +404,13 @@ export default function App() {
       const costoEnv = cfg.costoEnvioEstandar || 1200;
       const envio = tipo === 'retiro' ? 0 : (subtotal >= minGratis ? 0 : costoEnv);
 
-      let descuento = 0;
+      let descuentoEfectivo = 0;
       if (metodo === 'efectivo' && cfg.descuentoEfectivoPorcentaje && cfg.descuentoEfectivoPorcentaje > 0) {
-        descuento = Math.round((subtotal * cfg.descuentoEfectivoPorcentaje) / 100);
+        descuentoEfectivo = Math.round((subtotal * cfg.descuentoEfectivoPorcentaje) / 100);
       }
 
-      let totalOrden = Math.max(0, subtotal - descuento + envio);
+      const descuentoTotalLocal = Math.min(subtotal, descuentoEfectivo + descuentoCupon);
+      let totalOrden = Math.max(0, subtotal - descuentoTotalLocal + envio);
       let ordenId = Date.now();
       let initPoint = '';
       let codigoOp = `ORD-${ordenId}`;
@@ -321,12 +429,13 @@ export default function App() {
 
       if (metodo === 'mercadopago') {
         try {
-          // 1. Crear primero la Orden de Compra real en PostgreSQL (Neon)
+          // 1. Crear primero la Orden de Compra real en PostgreSQL (Neon) validando cupón y stock
           const ordenReal = await ordenesApi.checkoutDirecto({
             usuarioId: currentUser?.usuarioId,
             items: itemsBackend,
             costoEnvio: envio,
-            descuento,
+            descuento: descuentoEfectivo,
+            codigoCupon,
           });
           ordenId = ordenReal.ordenId;
           totalOrden = ordenReal.total;
@@ -352,11 +461,16 @@ export default function App() {
               usuarioId: currentUser.usuarioId,
               items: itemsBackend,
               costoEnvio: envio,
-              descuento,
+              descuento: descuentoEfectivo,
+              codigoCupon,
             });
             ordenId = ordenReal.ordenId;
             totalOrden = ordenReal.total;
-          } catch (e) {
+          } catch (e: any) {
+            if (codigoCupon && e?.message) {
+              alert('No se pudo aplicar el cupón al confirmar la orden: ' + e.message);
+              return;
+            }
             console.warn('No se pudo sincronizar orden presencial/transferencia con el servidor:', e);
           }
         }
@@ -380,7 +494,8 @@ export default function App() {
         clienteTelefono: currentUser?.telefono || '',
         tipoEntrega: tipo,
         costoEnvio: envio,
-        descuentoAplicado: descuento,
+        descuentoAplicado: descuentoTotalLocal,
+        codigoCuponAplicado: codigoCupon || null,
         direccionEntrega: datosEntrega?.direccion?.trim() || null,
         detalles: carritoItems.map(item => ({
           detalleId: Math.floor(Math.random() * 10000),
@@ -398,6 +513,9 @@ export default function App() {
 
       clienteStorageService.limpiarCarrito(currentUser);
       setCarritoItems([]);
+      if (currentUser && currentUser.rol !== 'Administrador') {
+        void carritoApi.vaciar().catch(() => {});
+      }
 
       // Disparar según el método seleccionado
       if (metodo === 'mercadopago') {
@@ -635,9 +753,26 @@ export default function App() {
         onLogin={(user) => {
           setCurrentUser(user);
           // Fusionar elecciones de invitado a la cuenta del cliente y restaurar sus productos guardados
+          const guestCartPrev = clienteStorageService.cargarCarrito(null);
           const { carrito, wishlist } = clienteStorageService.fusionarDatosInvitadoAlIniciarSesion(user);
           setCarritoItems(carrito);
           setWishlistItems(wishlist);
+
+          // Sincronizar los ítems fusionados con PostgreSQL (tablas Carritos/ItemsCarrito)
+          if (user.rol !== 'Administrador') {
+            const itemsParaSync = guestCartPrev
+              .map(i => ({ productoId: Number(i.id), cantidad: i.cantidad }))
+              .filter(i => !Number.isNaN(i.productoId) && i.productoId > 0);
+            void carritoApi.sincronizar(itemsParaSync)
+              .then(dto => {
+                const mapped = mapCarritoApiAProductos(dto);
+                if (mapped.length > 0 || itemsParaSync.length > 0) {
+                  setCarritoItems(mapped);
+                  clienteStorageService.guardarCarrito(mapped, user);
+                }
+              })
+              .catch(() => {});
+          }
           if (user.rol === 'Administrador') {
             setVistaActual('admin');
             setActiveSection('dashboard');

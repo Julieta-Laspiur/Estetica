@@ -122,7 +122,8 @@ export function AuthPage({ onLogin, onCancel }: AuthPageProps) {
                     form.email.trim(),
                     form.telefono.trim(),
                     form.password,
-                    0
+                    0,
+                    aceptoTerminos
                 );
                 onLogin(response.usuario);
             }
@@ -453,7 +454,7 @@ export function AuthPage({ onLogin, onCancel }: AuthPageProps) {
                                     >
                                         {siteConfig.terminosCondicionesTitulo || 'Términos y Condiciones'}
                                     </button>{' '}
-                                    de {siteConfig.nombreCentro}. *
+                                    y la <strong>Política de Privacidad</strong> de {siteConfig.nombreCentro} para el tratamiento seguro de mis datos personales, biotipo cutáneo, alergias e historial de tratamientos. *
                                 </label>
                             </div>
                             {errors.terminos && (
