@@ -7,5 +7,6 @@ namespace Estetica.Application.UseCases.Pagos.Commands.ProcesarPago;
 public record ProcesarPagoCommand(
     int? OrdenId,
     int? TurnoId,
-    ProveedorPago Proveedor = ProveedorPago.MercadoPago
+    ProveedorPago Proveedor = ProveedorPago.MercadoPago,
+    string? FrontendBaseUrl = null
 ) : IRequest<PreferenciaPagoDto>;

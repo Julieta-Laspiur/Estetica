@@ -162,30 +162,37 @@ public class RegistrarPagoPresencialCommandHandler : IRequestHandler<RegistrarPa
         }
         else
         {
-            // Generar código QR dinámico temporal (5 minutos de vigencia) para mostrar en pantalla
-            var tokenData = $"FID:{pago.PagoId}:{pago.ReferenciaExterna}:{Guid.NewGuid():N}";
-            var tokenBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(tokenData));
+            // Generar código QR dinámico temporal firmado con HMAC-SHA256 (5 minutos de vigencia) para mostrar en pantalla
+            var ahoraQr = DateTime.UtcNow;
+            var expiracionQr = ahoraQr.AddMinutes(5);
+            var tokenFirmado = _qrCodeGeneratorService.GenerarTokenFirmado(pago.PagoId, expiracionQr);
 
             var qrToken = new QrToken
             {
                 PagoId = pago.PagoId,
-                TokenBase64 = tokenBase64,
-                FechaCreacion = DateTime.UtcNow,
-                FechaExpiracion = DateTime.UtcNow.AddMinutes(5),
+                TokenBase64 = tokenFirmado,
+                FechaCreacion = ahoraQr,
+                FechaExpiracion = expiracionQr,
                 Usado = false
             };
 
             await _unitOfWork.QrTokens.AddAsync(qrToken, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            var qrSvg = _qrCodeGeneratorService.GenerarQrSvg(qrToken.TokenBase64);
-            var qrPngDataUri = _qrCodeGeneratorService.GenerarQrPngDataUri(qrToken.TokenBase64);
+            var contenidoQr = _qrCodeGeneratorService.ConstruirContenidoEscaneable(qrToken.TokenBase64);
+            var qrSvg = _qrCodeGeneratorService.GenerarQrSvg(contenidoQr);
+            var qrPngDataUri = _qrCodeGeneratorService.GenerarQrPngDataUri(contenidoQr);
 
             qrDto = new QrFidelizacionDto
             {
                 QrTokenId = qrToken.QrTokenId,
                 PagoId = qrToken.PagoId,
+                TurnoId = pago.TurnoId,
+                OrdenId = pago.OrdenId,
+                ClienteId = usuarioId,
+                ClienteNombre = $"{usuario.Nombre} {usuario.Apellido}".Trim(),
                 Token = qrToken.TokenBase64,
+                QrContenido = contenidoQr,
                 QrSvg = qrSvg,
                 QrImageDataUri = qrPngDataUri,
                 FechaCreacion = qrToken.FechaCreacion,

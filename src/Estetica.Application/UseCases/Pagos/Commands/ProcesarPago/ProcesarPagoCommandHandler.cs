@@ -11,13 +11,16 @@ public class ProcesarPagoCommandHandler : IRequestHandler<ProcesarPagoCommand, P
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly IPasarelaPagoService _pasarelaPagoService;
+    private readonly ICurrentUserService _currentUserService;
 
     public ProcesarPagoCommandHandler(
         IUnitOfWork unitOfWork,
-        IPasarelaPagoService pasarelaPagoService)
+        IPasarelaPagoService pasarelaPagoService,
+        ICurrentUserService currentUserService)
     {
         _unitOfWork = unitOfWork;
         _pasarelaPagoService = pasarelaPagoService;
+        _currentUserService = currentUserService;
     }
 
     public async Task<PreferenciaPagoDto> Handle(ProcesarPagoCommand request, CancellationToken cancellationToken)
@@ -26,6 +29,10 @@ public class ProcesarPagoCommandHandler : IRequestHandler<ProcesarPagoCommand, P
         {
             throw new BusinessRuleException("Debe especificar una OrdenId o un TurnoId para procesar el pago.");
         }
+
+        bool esStaff = _currentUserService.EstaEnRol("Administrador") ||
+                       _currentUserService.EstaEnRol("Recepcionista") ||
+                       _currentUserService.EstaEnRol("Profesional");
 
         decimal monto;
         string descripcion;
@@ -37,6 +44,10 @@ public class ProcesarPagoCommandHandler : IRequestHandler<ProcesarPagoCommand, P
             {
                 throw new NotFoundException("OrdenCompra", request.OrdenId.Value);
             }
+            if (!esStaff && _currentUserService.UsuarioId.HasValue && orden.UsuarioId != _currentUserService.UsuarioId.Value)
+            {
+                throw new UnauthorizedAccessException("No tiene autorización para procesar el pago de una orden que pertenece a otro usuario.");
+            }
             monto = orden.Total;
             descripcion = $"Pago de Orden de Compra #{orden.OrdenId}";
         }
@@ -47,14 +58,23 @@ public class ProcesarPagoCommandHandler : IRequestHandler<ProcesarPagoCommand, P
             {
                 throw new NotFoundException("Turno", request.TurnoId.Value);
             }
+            if (!esStaff && _currentUserService.UsuarioId.HasValue && turno.UsuarioId != _currentUserService.UsuarioId.Value)
+            {
+                throw new UnauthorizedAccessException("No tiene autorización para procesar el pago de un turno que pertenece a otro usuario.");
+            }
             monto = turno.Total;
             descripcion = $"Pago de Turno #{turno.TurnoId}";
+        }
+
+        if (monto <= 0)
+        {
+            throw new BusinessRuleException("El monto a cobrar debe ser mayor a $0 para generar un pago en la pasarela.");
         }
 
         var referenciaExterna = $"PAY-{Guid.NewGuid():N}";
 
         var initPointUrl = await _pasarelaPagoService.CrearPreferenciaPagoAsync(
-            monto, descripcion, referenciaExterna, cancellationToken);
+            monto, descripcion, referenciaExterna, cancellationToken, request.FrontendBaseUrl);
 
         var pago = new Pago
         {

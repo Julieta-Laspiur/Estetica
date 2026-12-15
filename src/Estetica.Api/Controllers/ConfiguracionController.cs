@@ -17,7 +17,8 @@ public class ConfiguracionController : ControllerBase
     private static readonly string[] CamposSensibles =
     [
         "geminiApiKey",
-        "mercadoPagoAccessToken"
+        "mercadoPagoAccessToken",
+        "mercadoPagoWebhookSecret"
     ];
 
     private readonly ApplicationDbContext _context;
