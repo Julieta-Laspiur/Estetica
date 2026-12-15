@@ -19,9 +19,11 @@ import {
   Phone,
   Mail,
   Store,
-  MapPin
+  MapPin,
+  QrCode,
+  Copy
 } from 'lucide-react';
-import { ordenesApi, type OrdenCompraDto } from '../../services/api';
+import { ordenesApi, fidelizacionApi, type OrdenCompraDto, type QrFidelizacionDto } from '../../services/api';
 import { configuracionService, type ConfiguracionGeneral } from '../../services/configuracionService';
 
 export function VentasPedidos() {
@@ -40,6 +42,39 @@ export function VentasPedidos() {
   const [motivoDevolucion, setMotivoDevolucion] = useState<string>('Producto dañado o defectuoso');
   const [reintegrarStock, setReintegrarStock] = useState<boolean>(true);
   const [procesandoAccion, setProcesandoAccion] = useState<boolean>(false);
+
+  // Modal QR de Fidelización asociado a la compra (RF-10)
+  const [ordenParaQr, setOrdenParaQr] = useState<OrdenCompraDto | null>(null);
+  const [qrOrdenData, setQrOrdenData] = useState<QrFidelizacionDto | null>(null);
+  const [generandoQrOrden, setGenerandoQrOrden] = useState(false);
+  const [errorQrOrden, setErrorQrOrden] = useState<string | null>(null);
+  const [segundosQrOrden, setSegundosQrOrden] = useState(300);
+  const [tokenOrdenCopiado, setTokenOrdenCopiado] = useState(false);
+
+  useEffect(() => {
+    if (!ordenParaQr || !qrOrdenData) return;
+    const t = setInterval(() => {
+      setSegundosQrOrden(prev => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [ordenParaQr, qrOrdenData]);
+
+  const handleGenerarQrOrden = async (orden: OrdenCompraDto) => {
+    setOrdenParaQr(orden);
+    setQrOrdenData(null);
+    setErrorQrOrden(null);
+    setGenerandoQrOrden(true);
+    setTokenOrdenCopiado(false);
+    try {
+      const qr = await fidelizacionApi.generarQrOrden(orden.ordenId);
+      setQrOrdenData(qr);
+      setSegundosQrOrden(Math.max(10, Math.floor(qr.segundosRestantes || 300)));
+    } catch (err: any) {
+      setErrorQrOrden(err?.message || 'No se pudo generar el código QR para esta orden.');
+    } finally {
+      setGenerandoQrOrden(false);
+    }
+  };
 
   useEffect(() => {
     cargarOrdenes();
@@ -826,6 +861,17 @@ export function VentasPedidos() {
                             </button>
                           )}
 
+                          {/* Generar QR de Fidelización por Compra (RF-10) */}
+                          {(estNorm === 'Pagada' || estNorm === 'EnPreparacion' || estNorm === 'Enviada' || estNorm === 'Entregada') && (
+                            <button
+                              onClick={() => void handleGenerarQrOrden(orden)}
+                              className="p-1.5 rounded-lg border border-border hover:bg-rose-50 hover:text-[#7A3B3B] text-muted-foreground transition-colors"
+                              title="Generar código QR de estampita para esta compra (RF-10)"
+                            >
+                              <QrCode className="w-4 h-4" />
+                            </button>
+                          )}
+
                           {/* Registrar Devolución */}
                           {(estNorm === 'Entregada' || estNorm === 'Pagada' || estNorm === 'Enviada') && (
                             <button
@@ -1302,6 +1348,98 @@ export function VentasPedidos() {
                 Confirmar Devolución
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL QR DE FIDELIZACIÓN POR COMPRA (RF-10) */}
+      {ordenParaQr && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white w-full max-w-md rounded-3xl border border-[#EDE8E1] shadow-2xl p-6 text-center space-y-4">
+            <div className="flex items-center justify-between border-b border-[#EDE8E1] pb-3">
+              <div className="text-left">
+                <h3 className="font-bold text-base text-[#2A2825] flex items-center gap-2">
+                  <QrCode className="w-4 h-4 text-[#7A3B3B]" />
+                  <span>QR de Estampita · Orden #{ordenParaQr.ordenId}</span>
+                </h3>
+                <p className="text-xs text-[#8A7F74]">{ordenParaQr.clienteNombre || 'Cliente'}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setOrdenParaQr(null);
+                  setQrOrdenData(null);
+                }}
+                className="p-1.5 rounded-lg text-[#8A7F74] hover:bg-[#FAF8F5]"
+              >
+                ✕
+              </button>
+            </div>
+
+            {generandoQrOrden && (
+              <div className="py-10 space-y-2">
+                <RefreshCw className="w-8 h-8 animate-spin text-[#7A3B3B] mx-auto" />
+                <p className="text-xs text-[#5A524A] font-semibold">Generando código QR firmado (5 min)...</p>
+              </div>
+            )}
+
+            {errorQrOrden && !generandoQrOrden && (
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+                {errorQrOrden}
+              </div>
+            )}
+
+            {qrOrdenData && !generandoQrOrden && (
+              <div className="space-y-3">
+                <div className="p-4 bg-white border-2 border-[#EDE8E1] rounded-2xl inline-block shadow-xs">
+                  <img
+                    src={qrOrdenData.qrImageDataUri}
+                    alt={`QR Orden #${ordenParaQr.ordenId}`}
+                    className="w-56 h-56 object-contain [image-rendering:pixelated]"
+                  />
+                </div>
+                <div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
+                      segundosQrOrden > 60
+                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    {segundosQrOrden > 0
+                      ? `Válido por ${Math.floor(segundosQrOrden / 60)}:${String(segundosQrOrden % 60).padStart(2, '0')} min`
+                      : 'QR expirado (generá uno nuevo)'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#5A524A]">
+                  El cliente puede escanear este QR desde <strong>Mi Tarjeta → Escanear QR en Local</strong> o con la cámara de su celular. Uso único, firmado criptográficamente.
+                </p>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(qrOrdenData.token).catch(() => {});
+                      setTokenOrdenCopiado(true);
+                      setTimeout(() => setTokenOrdenCopiado(false), 2000);
+                    }}
+                    className="flex-1 py-2 px-3 rounded-xl border border-[#EDE8E1] hover:bg-[#FAF8F5] text-xs font-bold text-[#3C3530] flex items-center justify-center gap-1.5"
+                  >
+                    {tokenOrdenCopiado ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{tokenOrdenCopiado ? 'Token Copiado' : 'Copiar Token'}</span>
+                  </button>
+                  {segundosQrOrden === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerarQrOrden(ordenParaQr)}
+                      className="py-2 px-3 rounded-xl bg-[#7A3B3B] text-white text-xs font-bold"
+                    >
+                      Renovar QR
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -9,6 +9,7 @@ import {
 import {
     productosApi,
     carritoApi,
+    ordenesApi,
     type AuthUser,
     type CuponDescuentoDto,
     type CuponDisponibleDto
@@ -98,30 +99,66 @@ export function Carrito({ items, currentUser, onUpdateQuantity, onRemoveItem, on
         setTimeout(() => setCopiadoTipo(null), 2000);
     };
 
-    const cargarOrdenesLocales = () => {
+    const cargarOrdenesLocales = async () => {
+        if (!currentUser) {
+            setMisOrdenes([]);
+            return;
+        }
+
+        let ordenesServidor: any[] = [];
+        try {
+            const apiRes = await ordenesApi.getMisOrdenes();
+            if (Array.isArray(apiRes)) {
+                ordenesServidor = apiRes.map(o => ({
+                    ...o,
+                    codigoOperacion: o.referenciaExterna || `ORD-${o.ordenId}`,
+                    clienteId: o.usuarioId,
+                }));
+            }
+        } catch {
+            // Fallback local si el servidor no responde
+        }
+
         try {
             const guardadas = JSON.parse(localStorage.getItem('estetica_ordenes_productos') || '[]');
-            if (!Array.isArray(guardadas)) {
-                setMisOrdenes([]);
-                return;
+            const filtradasLocales = Array.isArray(guardadas)
+                ? guardadas.filter((o: any) => {
+                    if (currentUser.usuarioId && o.clienteId && Number(o.clienteId) === Number(currentUser.usuarioId)) {
+                        return true;
+                    }
+                    if (currentUser.email && o.clienteEmail && o.clienteEmail.toLowerCase() === currentUser.email.toLowerCase().trim()) {
+                        return true;
+                    }
+                    return false;
+                })
+                : [];
+
+            // Priorizar estado oficial de PostgreSQL (actualizado por webhook de Mercado Pago) y complementar con locales
+            const mapa = new Map<string, any>();
+            for (const o of ordenesServidor) {
+                mapa.set(String(o.ordenId), o);
             }
-            // Si no hay usuario autenticado, no exponer pedidos de otros clientes
-            if (!currentUser) {
-                setMisOrdenes([]);
-                return;
+            for (const ol of filtradasLocales) {
+                const key = String(ol.ordenId);
+                if (!mapa.has(key)) {
+                    mapa.set(key, ol);
+                } else {
+                    const srv = mapa.get(key);
+                    mapa.set(key, {
+                        ...ol,
+                        ...srv,
+                        initPointUrl: ol.initPointUrl,
+                        medioDetalle: ol.medioDetalle || srv.medioPago,
+                    });
+                }
             }
-            const filtradas = guardadas.filter((o: any) => {
-                if (currentUser.usuarioId && o.clienteId && Number(o.clienteId) === Number(currentUser.usuarioId)) {
-                    return true;
-                }
-                if (currentUser.email && o.clienteEmail && o.clienteEmail.toLowerCase() === currentUser.email.toLowerCase().trim()) {
-                    return true;
-                }
-                return false;
-            });
-            setMisOrdenes(filtradas);
+
+            const combinadas = Array.from(mapa.values()).sort(
+                (a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime()
+            );
+            setMisOrdenes(combinadas);
         } catch {
-            setMisOrdenes([]);
+            setMisOrdenes(ordenesServidor);
         }
     };
 
