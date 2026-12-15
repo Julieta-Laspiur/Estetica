@@ -40,7 +40,7 @@ import {
   type ClienteProfesional,
   type NotificacionProfesional
 } from '../../../services/profesionalService';
-import { turnosApi, serviciosApi, usuariosApi, fidelizacionApi, type TurnoDto, type AuthUser, type ServicioDto } from '../../../services/api';
+import { authApi, turnosApi, serviciosApi, usuariosApi, fidelizacionApi, type TurnoDto, type AuthUser, type ServicioDto } from '../../../services/api';
 import { configuracionService } from '../../../services/configuracionService';
 import {
   lealtadService,
@@ -156,7 +156,20 @@ export function PanelProfesional({
   const cargarTurnos = useCallback(async () => {
     setCargandoTurnos(true);
     try {
-      const data = await turnosApi.getTurnos();
+      let data: TurnoDto[] = [];
+      if (currentUser?.rol === 'Administrador' || currentUser?.rol === 'Recepcionista') {
+        data = await turnosApi.getTurnos();
+      } else {
+        // Para usuarios con rol Profesional, resolver su ProfesionalId real y consultar sus turnos asignados
+        const profs = await usuariosApi.getProfesionalesList().catch(() => []);
+        const miProf = profs.find(p =>
+          (currentUser?.usuarioId && p.usuarioId === currentUser.usuarioId) ||
+          (currentUser?.email && p.email?.toLowerCase() === currentUser.email.toLowerCase())
+        );
+        const profId = miProf?.profesionalId || perfil.id || 1;
+        data = await turnosApi.getPorProfesional(profId);
+      }
+
       const turnosLocales: TurnoDto[] = JSON.parse(localStorage.getItem('estetica_reservas_cliente') || '[]');
       const ids = new Set((data || []).map(d => String(d.turnoId)));
       const combinados = [...(data || [])];
@@ -229,7 +242,7 @@ export function PanelProfesional({
     } finally {
       setCargandoTurnos(false);
     }
-  }, [perfil.nombre, perfil.apellido]);
+  }, [perfil.id, perfil.nombre, perfil.apellido, currentUser?.rol, currentUser?.usuarioId, currentUser?.email]);
 
   const currentUserRef = useRef(currentUser);
   useEffect(() => {
@@ -382,13 +395,12 @@ export function PanelProfesional({
 
     setGuardandoPassword(true);
     try {
-      const uid = currentUser?.usuarioId || perfil.usuarioId || 2;
-      await usuariosApi.resetPassword(uid, formPassword.nueva).catch(() => {});
+      await authApi.cambiarPassword(formPassword.actual, formPassword.nueva);
       setShowModalPassword(false);
       setFormPassword({ actual: '', nueva: '', confirmar: '' });
       mostrarFeedback('¡Contraseña actualizada con éxito!');
-    } catch {
-      setErrorPassword('Error al actualizar la contraseña.');
+    } catch (err: any) {
+      setErrorPassword(err?.message || 'Error al actualizar la contraseña. Verificá tu contraseña actual.');
     } finally {
       setGuardandoPassword(false);
     }
