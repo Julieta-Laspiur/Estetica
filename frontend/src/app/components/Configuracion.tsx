@@ -775,53 +775,19 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
                     </p>
                   )}
 
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={config.logoRectangularUrl || config.logoUrl || ''}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          logoRectangularUrl: e.target.value,
-                          logoUrl: e.target.value,
-                        })
-                      }
-                      onBlur={() => {
-                        const val = config.logoRectangularUrl || config.logoUrl || '';
-                        guardarCambiosInmediatos(
-                          { logoRectangularUrl: val, logoUrl: val },
-                          val ? '¡Logo principal actualizado y guardado!' : undefined
-                        );
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          const val = config.logoRectangularUrl || config.logoUrl || '';
-                          guardarCambiosInmediatos(
-                            { logoRectangularUrl: val, logoUrl: val },
-                            '¡Logo principal guardado exitosamente!'
-                          );
-                        }
-                      }}
-                      placeholder="https://miservidor.com/logo-banner-horizontal.png"
-                      className="flex-1 px-3.5 py-2 bg-white border border-[#EDE8E1] rounded-xl text-xs text-[#2A2825] focus:ring-2 focus:ring-[#7A3B3B]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const val = config.logoRectangularUrl || config.logoUrl || '';
-                        guardarCambiosInmediatos(
-                          { logoRectangularUrl: val, logoUrl: val },
-                          '¡Logo principal guardado exitosamente!'
-                        );
-                      }}
-                      className="px-3.5 py-2 bg-[#3C3530] hover:bg-[#2A2825] text-white rounded-xl text-xs font-bold transition-colors shrink-0 flex items-center gap-1.5 shadow-2xs active:scale-95"
-                      title="Guardar este logo principal"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Guardar este Logo</span>
-                    </button>
-                  </div>
+                  <input
+                    type="text"
+                    value={config.logoRectangularUrl || config.logoUrl || ''}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        logoRectangularUrl: e.target.value,
+                        logoUrl: e.target.value,
+                      })
+                    }
+                    placeholder="https://miservidor.com/logo-banner-horizontal.png"
+                    className="w-full px-3.5 py-2 bg-white border border-[#EDE8E1] rounded-xl text-xs text-[#2A2825] focus:ring-2 focus:ring-[#7A3B3B]"
+                  />
 
                   {/* Presets Rectangulares */}
                   <div className="pt-2">
@@ -957,49 +923,18 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
                     </p>
                   )}
 
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={config.logoRedondoUrl || ''}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          logoRedondoUrl: e.target.value,
-                        })
-                      }
-                      onBlur={() => {
-                        guardarCambiosInmediatos(
-                          { logoRedondoUrl: config.logoRedondoUrl || '' },
-                          config.logoRedondoUrl ? '¡Logo secundario guardado!' : undefined
-                        );
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          guardarCambiosInmediatos(
-                            { logoRedondoUrl: config.logoRedondoUrl || '' },
-                            '¡Logo secundario guardado exitosamente!'
-                          );
-                        }
-                      }}
-                      placeholder="https://miservidor.com/logo-secundario-o-isotipo.png"
-                      className="flex-1 px-3.5 py-2 bg-white border border-[#EDE8E1] rounded-xl text-xs text-[#2A2825] focus:ring-2 focus:ring-[#7A3B3B]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        guardarCambiosInmediatos(
-                          { logoRedondoUrl: config.logoRedondoUrl || '' },
-                          '¡Logo secundario guardado exitosamente!'
-                        );
-                      }}
-                      className="px-3.5 py-2 bg-[#3C3530] hover:bg-[#2A2825] text-white rounded-xl text-xs font-bold transition-colors shrink-0 flex items-center gap-1.5 shadow-2xs active:scale-95"
-                      title="Guardar este logo secundario"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Guardar este Logo</span>
-                    </button>
-                  </div>
+                  <input
+                    type="text"
+                    value={config.logoRedondoUrl || ''}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        logoRedondoUrl: e.target.value,
+                      })
+                    }
+                    placeholder="https://miservidor.com/logo-secundario-o-isotipo.png"
+                    className="w-full px-3.5 py-2 bg-white border border-[#EDE8E1] rounded-xl text-xs text-[#2A2825] focus:ring-2 focus:ring-[#7A3B3B]"
+                  />
 
                   <p className="text-[11px] text-[#8A7F74]">
                     Ideal para isotipos, flores, monogramas o versiones cuadradas de tu logo. Se muestra con esquinas suaves (sin corte circular forzado).
@@ -1320,23 +1255,6 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
                   />
                 </div>
               </div>
-            </div>
-
-            {/* Barra de Guardado de Identidad */}
-            <div className="pt-4 border-t border-[#EDE8E1] flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-[#8A7F74]">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Los logos y datos se sincronizan en vivo en la tienda y en el panel.</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleGuardar()}
-                disabled={guardando}
-                className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs sm:text-sm font-bold shadow-md transition-all active:scale-95"
-              >
-                <Save className="w-4 h-4" />
-                <span>{guardando ? 'Guardando...' : 'Guardar Identidad y Logos'}</span>
-              </button>
             </div>
           </div>
         )}
@@ -2043,18 +1961,6 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
                   className="w-full px-3.5 py-3 bg-[#FAF8F5] border border-[#EDE8E1] rounded-xl text-xs sm:text-sm text-[#2A2825] focus:ring-2 focus:ring-[#7A3B3B] leading-relaxed font-sans"
                 />
               </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => void handleGuardar()}
-                  disabled={guardando}
-                  className="px-4 py-2 rounded-xl bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs font-bold flex items-center gap-2 shadow-xs transition-colors disabled:opacity-60"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{guardando ? 'Guardando...' : 'Guardar Términos y Políticas'}</span>
-                </button>
-              </div>
             </div>
           </div>
         )}
@@ -2692,6 +2598,26 @@ export function Configuracion({ currentUser }: ConfiguracionProps = {}) {
           </div>
         )}
 
+
+        {/* Barra Única de Guardado de la Sección Activa */}
+        {activeTab !== 'backup' && (
+          <div className="bg-white border border-[#EDE8E1] rounded-2xl p-4 sm:px-6 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-[#8A7F74]">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                Los cambios de <strong className="text-[#3C3530]">{seccionActual.label}</strong> se sincronizan en vivo en la tienda y en el panel.
+              </span>
+            </div>
+            <button
+              type="submit"
+              disabled={guardando}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs sm:text-sm font-bold shadow-md transition-all active:scale-95 disabled:opacity-60"
+            >
+              <Save className="w-4 h-4" />
+              <span>{guardando ? 'Guardando...' : 'Guardar esta sección'}</span>
+            </button>
+          </div>
+        )}
 
       </form>
     </div>
