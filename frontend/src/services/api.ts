@@ -117,6 +117,13 @@ export const authApi = {
     return request<AuthUser>('/auth/me');
   },
 
+  cambiarPassword: (passwordActual: string, nuevaPassword: string): Promise<{ message: string }> => {
+    return request<{ message: string }>('/auth/cambiar-password', {
+      method: 'PUT',
+      body: JSON.stringify({ passwordActual, nuevaPassword }),
+    });
+  },
+
   logout: () => {
     localStorage.removeItem('estetica_token');
     localStorage.removeItem('estetica_user');
@@ -210,7 +217,7 @@ export const serviciosApi = {
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
-    const response = await fetch('/api/v1/servicios/upload-imagen', {
+    const response = await fetch(`${API_BASE_URL}/servicios/upload-imagen`, {
       method: 'POST',
       headers,
       body: formData,
@@ -290,7 +297,7 @@ export const productosApi = {
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
-    const response = await fetch('/api/v1/productos/upload-imagen', {
+    const response = await fetch(`${API_BASE_URL}/productos/upload-imagen`, {
       method: 'POST',
       headers,
       body: formData,
@@ -612,24 +619,51 @@ export const usuariosApi = {
 };
 
 // 6. Módulo de Fidelización & QR
-export interface TarjetaFidelizacionDto {
-  fidelizacionId: number;
+export interface CuponCanjeadoDto {
+  cuponId: number;
+  codigo: string;
+  descuento: number;
+  fechaExpiracion: string;
+  estampitasRestantes?: number;
+  mensaje: string;
+}
+
+export interface HistorialTratamientoDto {
+  historialId: number;
   usuarioId: number;
+  profesionalId: number;
+  profesionalNombre: string;
+  turnoId?: number;
+  observaciones?: string;
+  recomendaciones?: string;
+  fecha: string;
+}
+
+export interface TarjetaFidelizacionDto {
+  fidelizacionId?: number;
+  usuarioId: number;
+  clienteNombre?: string;
   estampitasActuales: number;
-  cuponesDisponibles: number;
-  estampitasParaPremio: number;
+  metaEstampitas?: number;
+  estampitasParaPremio?: number;
+  porcentajeProgreso?: number;
+  ultimaActualizacion?: string;
+  cuponesDisponibles: CuponCanjeadoDto[] | number;
+  historialTratamientos?: HistorialTratamientoDto[];
 }
 
 export interface QrFidelizacionDto {
   qrTokenId: number;
   pagoId: number;
   turnoId?: number;
+  ordenId?: number;
   clienteId?: number;
   clienteNombre?: string;
   servicioNombre?: string;
   profesionalNombre?: string;
   fechaTurno?: string;
   token: string;
+  qrContenido?: string;
   qrSvg: string;
   qrImageDataUri: string;
   fechaCreacion: string;
@@ -663,8 +697,20 @@ export const fidelizacionApi = {
     return request<TarjetaFidelizacionDto>(`/fidelizacion/usuario/${usuarioId}`);
   },
 
+  generarQrPago: (pagoId: number): Promise<QrFidelizacionDto> => {
+    return request<QrFidelizacionDto>(`/fidelizacion/qr/${pagoId}`, {
+      method: 'POST',
+    });
+  },
+
   generarQrTurno: (turnoId: number): Promise<QrFidelizacionDto> => {
     return request<QrFidelizacionDto>(`/fidelizacion/turno/${turnoId}/qr`, {
+      method: 'POST',
+    });
+  },
+
+  generarQrOrden: (ordenId: number): Promise<QrFidelizacionDto> => {
+    return request<QrFidelizacionDto>(`/fidelizacion/orden/${ordenId}/qr`, {
       method: 'POST',
     });
   },
@@ -688,12 +734,6 @@ export const fidelizacionApi = {
     return request<any>('/fidelizacion/estampitas', {
       method: 'POST',
       body: JSON.stringify({ usuarioId, cantidadEstampitas, motivo }),
-    });
-  },
-
-  generarQr: (): Promise<{ qrToken: string; expiraEnMinutos: number }> => {
-    return request<{ qrToken: string; expiraEnMinutos: number }>('/fidelizacion/generar-qr', {
-      method: 'POST',
     });
   },
 };
@@ -800,11 +840,32 @@ export interface PagoPresencialResultadoDto {
   qrToken?: string;
 }
 
+export interface MercadoPagoDiagnosticoDto {
+  conectado: boolean;
+  tokenConfigurado: boolean;
+  modoDetectado: string;
+  cuentaNickname?: string | null;
+  cuentaEmail?: string | null;
+  siteId?: string | null;
+  webhookConfigurado: boolean;
+  webhookUrl?: string | null;
+  webhookSecretConfigurado: boolean;
+  mensaje: string;
+  advertencias: string[];
+}
+
 export const pagosApi = {
   procesar: (data: { turnoId?: number; ordenId?: number; proveedor?: number }): Promise<PreferenciaPagoDto> => {
     return request<PreferenciaPagoDto>('/pagos/procesar', {
       method: 'POST',
       body: JSON.stringify(data),
+    });
+  },
+
+  testMercadoPago: (data?: { accessToken?: string; webhookUrl?: string; webhookSecret?: string }): Promise<MercadoPagoDiagnosticoDto> => {
+    return request<MercadoPagoDiagnosticoDto>('/pagos/test-mercadopago', {
+      method: 'POST',
+      body: JSON.stringify(data || {}),
     });
   },
 
@@ -1016,6 +1077,9 @@ export const ordenesApi = {
       method: 'POST',
       body: JSON.stringify(data),
     });
+  },
+  getMisOrdenes: (): Promise<OrdenCompraDto[]> => {
+    return request<OrdenCompraDto[]>('/carrito/mis-ordenes');
   },
   getOrdenesAdmin: (): Promise<OrdenCompraDto[]> => {
     return request<OrdenCompraDto[]>('/carrito/ordenes');
