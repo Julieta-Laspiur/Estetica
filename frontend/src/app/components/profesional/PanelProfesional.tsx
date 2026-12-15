@@ -683,21 +683,54 @@ export function PanelProfesional({
     Ausente: 'bg-rose-50 text-rose-800 border-rose-300',
   };
 
-  // Menú del Sidebar idéntico a la imagen de referencia ("Agenda Book")
-  const menuItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutGrid },
-    { id: 'agenda', label: 'Agenda', icon: Calendar },
-    { id: 'clientes', label: 'Clientes', icon: Users },
-    { id: 'servicios', label: 'Servicios', icon: Scissors },
-    { id: 'turnos', label: 'Turnos', icon: ClipboardList },
-    { id: 'atenciones', label: 'Atenciones', icon: Film },
-    { id: 'perfil', label: 'Mi Perfil', icon: User },
-    { id: 'notificaciones', label: 'Notificaciones', icon: Bell, badge: notificaciones.filter(n => !n.leida).length || undefined },
+  // Menú del Sidebar organizado por grupos temáticos para mantener juntas las secciones afines
+  const menuGroups: {
+    titulo: string;
+    items: {
+      id: SeccionProfesional;
+      label: string;
+      icon: typeof LayoutGrid;
+      badge?: number;
+    }[];
+  }[] = [
+    {
+      titulo: 'Resumen',
+      items: [
+        { id: 'dashboard', label: 'Dashboard', icon: LayoutGrid },
+      ],
+    },
+    {
+      titulo: 'Agenda y Turnos',
+      items: [
+        { id: 'agenda', label: 'Agenda', icon: Calendar },
+        { id: 'turnos', label: 'Turnos', icon: ClipboardList },
+        { id: 'atenciones', label: 'Atenciones', icon: Film },
+      ],
+    },
+    {
+      titulo: 'Pacientes y Catálogo',
+      items: [
+        { id: 'clientes', label: 'Clientes', icon: Users },
+        { id: 'servicios', label: 'Servicios', icon: Scissors },
+      ],
+    },
+    {
+      titulo: 'Mi Cuenta',
+      items: [
+        { id: 'perfil', label: 'Mi Perfil', icon: User },
+        {
+          id: 'notificaciones',
+          label: 'Notificaciones',
+          icon: Bell,
+          badge: notificaciones.filter(n => !n.leida).length || undefined,
+        },
+      ],
+    },
   ];
 
   const renderSidebarContent = (isMobile?: boolean) => (
     <>
-      <div className="space-y-6">
+      <div className="space-y-5">
         {/* Logo y Nombre del Panel */}
         <div className="px-2 pt-1 flex items-center justify-between">
           <div className="flex items-center gap-3 min-w-0">
@@ -733,37 +766,47 @@ export function PanelProfesional({
           )}
         </div>
 
-        {/* Lista de navegación con botones tipo píldora (pill) como en la captura */}
-        <nav className="space-y-1">
-          {menuItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = seccionActiva === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setSeccionActiva(item.id as SeccionProfesional);
-                  if (isMobile) setMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
-                  isActive
-                    ? 'bg-[#C28A5B] text-white shadow-sm'
-                    : 'text-[#4A423A] hover:bg-[#EAE1D3] hover:text-[#2A2825]'
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </div>
-                {item.badge && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#7A3B3B] text-white shrink-0">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        {/* Lista de navegación agrupada por categorías */}
+        <nav className="space-y-3.5">
+          {menuGroups.map((group, groupIdx) => (
+            <div
+              key={group.titulo}
+              className={groupIdx > 0 ? 'pt-3 border-t border-[#E8DFD1]/80 space-y-1' : 'space-y-1'}
+            >
+              <p className="px-3.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#9A8F82]">
+                {group.titulo}
+              </p>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const isActive = seccionActiva === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setSeccionActiva(item.id);
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+                      isActive
+                        ? 'bg-[#C28A5B] text-white shadow-sm'
+                        : 'text-[#4A423A] hover:bg-[#EAE1D3] hover:text-[#2A2825]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </div>
+                    {item.badge && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#7A3B3B] text-white shrink-0">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
       </div>
 
