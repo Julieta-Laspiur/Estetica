@@ -12,15 +12,18 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
     private readonly IUnitOfWork _unitOfWork;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IJwtTokenGenerator _jwtTokenGenerator;
+    private readonly IAuditoriaService _auditoria;
 
     public LoginCommandHandler(
         IUnitOfWork unitOfWork,
         IPasswordHasher passwordHasher,
-        IJwtTokenGenerator jwtTokenGenerator)
+        IJwtTokenGenerator jwtTokenGenerator,
+        IAuditoriaService auditoria)
     {
         _unitOfWork = unitOfWork;
         _passwordHasher = passwordHasher;
         _jwtTokenGenerator = jwtTokenGenerator;
+        _auditoria = auditoria;
     }
 
     public async Task<AuthResponseDto> Handle(LoginCommand request, CancellationToken cancellationToken)
@@ -31,6 +34,10 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
         // HU-02: Criterio de Aceptación: El sistema debe mostrar un mensaje genérico ante credenciales inválidas
         if (usuario == null)
         {
+            await _auditoria.RegistrarEventoAsync(
+                "LOGIN_FALLIDO", "Usuario", null,
+                $"Intento de inicio de sesión fallido para email no registrado '{emailNormalizado}'.",
+                null, emailNormalizado, cancellationToken);
             throw new BusinessRuleException("Credenciales inválidas. Verifique su email y contraseña.");
         }
 
@@ -91,11 +98,21 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
                 _unitOfWork.Usuarios.Update(usuario);
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
 
+                await _auditoria.RegistrarEventoAsync(
+                    "CUENTA_BLOQUEADA", "Usuario", usuario.UsuarioId.ToString(),
+                    $"Cuenta bloqueada temporalmente tras 5 intentos fallidos consecutivos de inicio de sesión.",
+                    usuario.UsuarioId, usuario.Email, cancellationToken);
+
                 throw new BusinessRuleException("Credenciales inválidas. La cuenta ha sido bloqueada temporalmente por seguridad tras 5 intentos fallidos consecutivos.");
             }
 
             _unitOfWork.Usuarios.Update(usuario);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            await _auditoria.RegistrarEventoAsync(
+                "LOGIN_FALLIDO", "Usuario", usuario.UsuarioId.ToString(),
+                $"Contraseña incorrecta (intento fallido {usuario.IntentosFallidos}/5).",
+                usuario.UsuarioId, usuario.Email, cancellationToken);
 
             throw new BusinessRuleException("Credenciales inválidas. Verifique su email y contraseña.");
         }
@@ -111,6 +128,11 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, AuthResponseDto
         }
 
         var token = _jwtTokenGenerator.GenerateToken(usuario);
+
+        await _auditoria.RegistrarEventoAsync(
+            "LOGIN_EXITOSO", "Usuario", usuario.UsuarioId.ToString(),
+            $"Inicio de sesión exitoso con rol '{usuario.Rol}'.",
+            usuario.UsuarioId, usuario.Email, cancellationToken);
 
         return new AuthResponseDto
         {

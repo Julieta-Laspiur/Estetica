@@ -11,5 +11,6 @@ public record RegistrarUsuarioCommand(
     string? Telefono,
     string Password,
     RolUsuario Rol = RolUsuario.Cliente,
-    string? Especialidad = null
+    string? Especialidad = null,
+    bool AceptoTerminos = false
 ) : IRequest<AuthResponseDto>;

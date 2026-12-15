@@ -3,9 +3,11 @@ using Estetica.Application.UseCases.Usuarios.Commands.Login;
 using Estetica.Application.UseCases.Usuarios.Commands.RegistrarUsuario;
 using Estetica.Application.UseCases.Usuarios.DTOs;
 using Estetica.Application.UseCases.Usuarios.Queries.GetPerfil;
+using Estetica.Domain.Enums;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Estetica.Api.Controllers;
 
@@ -21,13 +23,16 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Registrar una nueva cuenta de usuario (Cliente, Profesional o Administrador).
+    /// Registrar una nueva cuenta de cliente (HU-01: el auto-registro público siempre asigna rol Cliente).
     /// </summary>
     [AllowAnonymous]
+    [EnableRateLimiting("AuthPolicy")]
     [HttpPost("register")]
     public async Task<ActionResult<AuthResponseDto>> Register([FromBody] RegistrarUsuarioCommand command)
     {
-        var response = await _mediator.Send(command);
+        // Regla HU-01 / Seguridad: El auto-registro público siempre otorga únicamente el rol Cliente
+        var comandoSeguro = command with { Rol = RolUsuario.Cliente, Especialidad = null };
+        var response = await _mediator.Send(comandoSeguro);
         return CreatedAtAction(nameof(Register), new { id = response.Usuario.UsuarioId }, response);
     }
 
@@ -35,6 +40,7 @@ public class AuthController : ControllerBase
     /// Autenticar usuario con email y contraseña, devolviendo token JWT.
     /// </summary>
     [AllowAnonymous]
+    [EnableRateLimiting("AuthPolicy")]
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponseDto>> Login([FromBody] LoginCommand command)
     {

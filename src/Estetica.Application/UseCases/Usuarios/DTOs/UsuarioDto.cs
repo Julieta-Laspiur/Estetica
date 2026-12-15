@@ -15,4 +15,6 @@ public class UsuarioDto
     public bool Bloqueado { get; set; } = false;
     public int IntentosFallidos { get; set; } = 0;
     public DateTime? FechaBloqueo { get; set; }
+    public bool AceptoTerminos { get; set; } = false;
+    public DateTime? FechaAceptacionTerminos { get; set; }
 }

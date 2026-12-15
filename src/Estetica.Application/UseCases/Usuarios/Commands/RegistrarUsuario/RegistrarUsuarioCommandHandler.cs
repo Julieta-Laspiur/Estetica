@@ -32,6 +32,7 @@ public class RegistrarUsuarioCommandHandler : IRequestHandler<RegistrarUsuarioCo
             throw new BusinessRuleException($"El email '{request.Email}' ya se encuentra registrado.");
         }
 
+        var ahora = DateTime.UtcNow;
         var usuario = new Usuario
         {
             Nombre = request.Nombre.Trim(),
@@ -40,7 +41,9 @@ public class RegistrarUsuarioCommandHandler : IRequestHandler<RegistrarUsuarioCo
             Telefono = request.Telefono?.Trim(),
             PasswordHash = _passwordHasher.Hash(request.Password),
             Rol = request.Rol,
-            FechaRegistro = DateTime.UtcNow
+            FechaRegistro = ahora,
+            AceptoTerminos = request.AceptoTerminos,
+            FechaAceptacionTerminos = request.AceptoTerminos ? ahora : null
         };
 
         await _unitOfWork.Usuarios.AddAsync(usuario, cancellationToken);
@@ -86,7 +89,9 @@ public class RegistrarUsuarioCommandHandler : IRequestHandler<RegistrarUsuarioCo
                 Activo = usuario.Activo,
                 Bloqueado = usuario.Bloqueado,
                 IntentosFallidos = usuario.IntentosFallidos,
-                FechaBloqueo = usuario.FechaBloqueo
+                FechaBloqueo = usuario.FechaBloqueo,
+                AceptoTerminos = usuario.AceptoTerminos,
+                FechaAceptacionTerminos = usuario.FechaAceptacionTerminos
             }
         };
     }

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Threading.RateLimiting;
 using Estetica.Api.Middleware;
 using Estetica.Api.OpenApi;
 using Estetica.Api.Services;
@@ -7,6 +8,7 @@ using Estetica.Application.Interfaces;
 using Estetica.Infrastructure;
 using Estetica.Infrastructure.Data;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -76,6 +78,30 @@ builder.Services.AddCors(options =>
     });
 });
 
+// Configuración de Rate Limiting nativo (.NET 10) para mitigar ataques de fuerza bruta y abuso en autenticación
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.ContentType = "application/json";
+        await context.HttpContext.Response.WriteAsync(
+            "{\"status\":429,\"error\":\"TooManyRequests\",\"message\":\"Demasiadas solicitudes de autenticación en poco tiempo. Por favor esperá unos segundos e intentá nuevamente.\"}",
+            cancellationToken);
+    };
+
+    options.AddPolicy("AuthPolicy", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 15,
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            }));
+});
+
 // Controladores y documentación OpenAPI
 builder.Services.AddControllers();
 builder.Services.AddOpenApi(options =>
@@ -102,6 +128,7 @@ app.UseCors("AllowFrontend");
 
 app.UseHttpsRedirection();
 app.UseStaticFiles();
+app.UseRateLimiter();
 
 // Pipeline de Seguridad: Autenticación SIEMPRE antes de Autorización
 app.UseAuthentication();

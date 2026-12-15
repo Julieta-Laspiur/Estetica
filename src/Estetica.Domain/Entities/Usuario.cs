@@ -19,6 +19,10 @@ public class Usuario
     public bool Bloqueado { get; set; } = false;
     public DateTime? FechaBloqueo { get; set; }
 
+    // Marco Legal y Cumplimiento (Términos, Condiciones y Política de Privacidad)
+    public bool AceptoTerminos { get; set; } = false;
+    public DateTime? FechaAceptacionTerminos { get; set; }
+
     // Relaciones de navegación
     public Profesional? Profesional { get; set; }
     public Fidelizacion? Fidelizacion { get; set; }

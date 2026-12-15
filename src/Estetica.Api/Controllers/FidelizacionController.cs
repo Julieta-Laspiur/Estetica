@@ -230,11 +230,22 @@ public class FidelizacionController : ControllerBase
     }
 
     /// <summary>
-    /// Canjear estampitas acumuladas por un cupón promocional con descuento.
+    /// Canjear estampitas acumuladas por un cupón promocional con descuento. Validación anti-IDOR (RNF-03).
     /// </summary>
     [HttpPost("canjear")]
     public async Task<ActionResult<CuponCanjeadoDto>> CanjearCupon([FromBody] CanjearCuponFidelizacionCommand command)
     {
+        bool esStaff = _currentUserService.EstaEnRol("Administrador") || _currentUserService.EstaEnRol("Recepcionista");
+        if (!esStaff)
+        {
+            if (!_currentUserService.UsuarioId.HasValue)
+            {
+                return Unauthorized();
+            }
+
+            command = command with { UsuarioId = _currentUserService.UsuarioId.Value };
+        }
+
         var cupon = await _mediator.Send(command);
         return Ok(cupon);
     }

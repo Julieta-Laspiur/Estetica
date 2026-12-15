@@ -385,8 +385,8 @@ public class IAService : IIAService
             userPrompt.AppendLine("--- (Fin del historial previo. Responde a la siguiente consulta actual sin repetir saludos ni discursos ya dichos) ---\n");
         }
 
-        userPrompt.AppendLine("[DATOS DEL CLIENTE]");
-        userPrompt.AppendLine($"- Nombre: {contexto.ClienteNombre ?? "Cliente"}");
+        // Seguridad / Privacidad (Anonimización de prompts): NO enviamos nombre, email ni datos identificatorios (PII) a la API externa de Gemini
+        userPrompt.AppendLine("[PERFIL DERMOCOSMÉTICO ANONIMIZADO]");
         userPrompt.AppendLine($"- Biotipo Cutáneo: {contexto.TipoPiel ?? "No especificado"}");
         userPrompt.AppendLine($"- Alergias Registradas: {contexto.Alergias ?? "Ninguna reportada"}");
         if (!string.IsNullOrWhiteSpace(contexto.DiagnosticoResultado))

@@ -1,3 +1,4 @@
+using Estetica.Application.Interfaces;
 using Estetica.Application.UseCases.Usuarios.Commands.ActualizarPerfil;
 using Estetica.Application.UseCases.Usuarios.Commands.GestionarProfesional;
 using Estetica.Application.UseCases.Usuarios.DTOs;
@@ -16,28 +17,55 @@ namespace Estetica.Api.Controllers;
 public class UsuariosController : ControllerBase
 {
     private readonly IMediator _mediator;
+    private readonly ICurrentUserService _currentUserService;
 
-    public UsuariosController(IMediator mediator)
+    public UsuariosController(IMediator mediator, ICurrentUserService currentUserService)
     {
         _mediator = mediator;
+        _currentUserService = currentUserService;
     }
 
     /// <summary>
-    /// Obtener perfil de usuario (incluye datos condicionales según el rol).
+    /// Obtener perfil de usuario (incluye datos condicionales según el rol). Validación anti-IDOR (RNF-03).
     /// </summary>
     [HttpGet("perfil/{id:int}")]
     public async Task<ActionResult<PerfilDto>> GetPerfil(int id)
     {
+        bool esStaff = _currentUserService.EstaEnRol("Administrador") ||
+                       _currentUserService.EstaEnRol("Recepcionista") ||
+                       _currentUserService.EstaEnRol("Profesional");
+
+        if (!esStaff && _currentUserService.UsuarioId != id)
+        {
+            return Forbid();
+        }
+
         var perfil = await _mediator.Send(new GetPerfilQuery(id));
         return Ok(perfil);
     }
 
     /// <summary>
-    /// Actualizar datos personales del usuario.
+    /// Actualizar datos personales del usuario. Validación anti-IDOR (RNF-03).
     /// </summary>
     [HttpPut("perfil")]
     public async Task<ActionResult<UsuarioDto>> ActualizarPerfil([FromBody] ActualizarPerfilCommand command)
     {
+        bool esAdmin = _currentUserService.EstaEnRol("Administrador");
+        if (!esAdmin)
+        {
+            if (!_currentUserService.UsuarioId.HasValue)
+            {
+                return Unauthorized();
+            }
+
+            if (command.UsuarioId > 0 && command.UsuarioId != _currentUserService.UsuarioId.Value)
+            {
+                return Forbid();
+            }
+
+            command = command with { UsuarioId = _currentUserService.UsuarioId.Value };
+        }
+
         var usuario = await _mediator.Send(command);
         return Ok(usuario);
     }
