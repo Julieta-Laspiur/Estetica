@@ -24,7 +24,7 @@ import { AuthPage } from './components/cliente/AuthPage';
 import { PerfilCliente } from './components/cliente/PerfilCliente';
 import { PanelProfesional } from './components/profesional/PanelProfesional';
 import { FloatingChatbotDrawer } from './components/FloatingChatbotDrawer';
-import { authApi, pagosApi, ordenesApi, carritoApi, type AuthUser, type CarritoApiDto } from '../services/api';
+import { authApi, pagosApi, ordenesApi, carritoApi, fidelizacionApi, type AuthUser, type CarritoApiDto } from '../services/api';
 import { configuracionService } from '../services/configuracionService';
 import {
   clienteStorageService,
@@ -184,6 +184,50 @@ export default function App() {
 
     void procesarRetornoMp();
   }, []);
+
+  // Detector de escaneo QR directo desde cámara nativa del celular (?qr_token=...)
+  useEffect(() => {
+    const procesarQrDesdeUrl = async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const qrTokenUrl = params.get('qr_token');
+        const qrTokenPendiente = qrTokenUrl || sessionStorage.getItem('estetica_pending_qr_token');
+        if (!qrTokenPendiente) return;
+
+        if (qrTokenUrl) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+
+        if (!currentUser || !authApi.isAuthenticated()) {
+          sessionStorage.setItem('estetica_pending_qr_token', qrTokenPendiente);
+          setVistaActual('cliente');
+          setActiveSection('auth');
+          alert('📱 Código QR detectado.\n\nIniciá sesión con tu cuenta (Cliente o Administrador) para acreditar la estampita de fidelización.');
+          return;
+        }
+
+        sessionStorage.removeItem('estetica_pending_qr_token');
+        const res = await fidelizacionApi.escanearQr(qrTokenPendiente);
+        alert(
+          `✅ ¡ESTAMPITA ACREDITADA!\n\n` +
+          `${res.mensaje}` +
+          (res.cuponGenerado ? `\n\n🎉 Cupón ganado: ${res.cuponGenerado.codigo} (${res.cuponGenerado.descuento}% OFF)` : '')
+        );
+        if (currentUser.rol === 'Administrador') {
+          setVistaActual('admin');
+          setActiveSection('lealtad');
+        } else {
+          setVistaActual('cliente');
+          setActiveSection('lealtad');
+        }
+      } catch (err: any) {
+        sessionStorage.removeItem('estetica_pending_qr_token');
+        alert(`⚠️ No se pudo acreditar el código QR:\n\n${err?.message || 'El código QR venció o ya fue utilizado.'}`);
+      }
+    };
+
+    void procesarQrDesdeUrl();
+  }, [currentUser?.usuarioId]);
 
   const handleToggleWishlist = (productId: string, customItem?: Partial<WishlistItem>) => {
     setWishlistItems(prev => {

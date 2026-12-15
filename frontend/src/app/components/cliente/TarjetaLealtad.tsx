@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Gift, Award, Clock, CheckCircle2, Trophy, ShieldCheck, Layers, Heart, Sparkles, Calendar, Loader2, QrCode, RefreshCw } from 'lucide-react';
-import { turnosApi, fidelizacionApi, type AuthUser, type TurnoDto, type QrFidelizacionDto } from '../../../services/api';
+import { Gift, Award, Clock, CheckCircle2, Trophy, ShieldCheck, Layers, Heart, Sparkles, Calendar, Loader2, QrCode, RefreshCw, Camera, Upload, Copy, Check, AlertCircle, Tag } from 'lucide-react';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import { turnosApi, fidelizacionApi, type AuthUser, type TurnoDto, type QrFidelizacionDto, type CuponCanjeadoDto, type ResultadoEscaneoQrDto } from '../../../services/api';
 import {
   lealtadService,
   type TarjetaClienteLocal,
@@ -35,6 +36,21 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
   const [nuevaEstampitaCelebracion, setNuevaEstampitaCelebracion] = useState(false);
   const [mensajeCelebracion, setMensajeCelebracion] = useState<string | null>(null);
 
+  // Datos reales del backend (cupones ganados y estampitas oficiales)
+  const [cuponesReales, setCuponesReales] = useState<CuponCanjeadoDto[]>([]);
+  const [estampitasBackend, setEstampitasBackend] = useState<number>(0);
+  const [cuponCopiado, setCuponCopiado] = useState<string | null>(null);
+
+  // Escáner QR integrado con cámara del cliente (HU-13)
+  const [mostrarEscanerCliente, setMostrarEscanerCliente] = useState(false);
+  const [camaraClienteActiva, setCamaraClienteActiva] = useState(false);
+  const [tokenManualCliente, setTokenManualCliente] = useState('');
+  const [validandoQrCliente, setValidandoQrCliente] = useState(false);
+  const [errorQrCliente, setErrorQrCliente] = useState<string | null>(null);
+  const [resultadoQrCliente, setResultadoQrCliente] = useState<ResultadoEscaneoQrDto | null>(null);
+  const scannerClienteRef = useRef<Html5Qrcode | null>(null);
+  const fileQrInputRef = useRef<HTMLInputElement | null>(null);
+
   const cargarTurnosYQrs = useCallback(async (silencioso: boolean = false) => {
     if (!currentUser) {
       setTurnosUsuario([]);
@@ -50,7 +66,7 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
     }
 
     try {
-      const [turnosRes, qrsRes] = await Promise.all([
+      const [turnosRes, qrsRes, tarjetaApiRes] = await Promise.all([
         turnosApi.getMisTurnos().catch(async () => {
           if (currentUser.usuarioId) {
             return turnosApi.getPorUsuario(currentUser.usuarioId).catch(() => [] as TurnoDto[]);
@@ -58,7 +74,15 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
           return [] as TurnoDto[];
         }),
         fidelizacionApi.getMisQrsActivos().catch(() => [] as QrFidelizacionDto[]),
+        fidelizacionApi.getMiTarjeta().catch(() => null),
       ]);
+
+      if (tarjetaApiRes) {
+        setEstampitasBackend(tarjetaApiRes.estampitasActuales || 0);
+        if (Array.isArray(tarjetaApiRes.cuponesDisponibles)) {
+          setCuponesReales(tarjetaApiRes.cuponesDisponibles);
+        }
+      }
 
       const listaTurnos = Array.isArray(turnosRes) ? turnosRes : [];
       const listaQrs = Array.isArray(qrsRes) ? qrsRes : [];
@@ -108,6 +132,112 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
     const tick = setInterval(() => setAhoraMs(Date.now()), 1000);
     return () => clearInterval(tick);
   }, [qrsActivos.length]);
+
+  const detenerCamaraCliente = useCallback(async () => {
+    if (scannerClienteRef.current) {
+      try {
+        if (scannerClienteRef.current.isScanning) {
+          await scannerClienteRef.current.stop();
+        }
+        scannerClienteRef.current.clear();
+      } catch {}
+      scannerClienteRef.current = null;
+    }
+    setCamaraClienteActiva(false);
+  }, []);
+
+  const procesarQrCliente = useCallback(async (rawText: string) => {
+    const limpio = rawText.trim();
+    if (!limpio) return;
+    setValidandoQrCliente(true);
+    setErrorQrCliente(null);
+    setResultadoQrCliente(null);
+    try {
+      const res = await fidelizacionApi.escanearQr(limpio);
+      setResultadoQrCliente(res);
+      setTokenManualCliente('');
+      setMensajeCelebracion(res.mensaje);
+      setNuevaEstampitaCelebracion(true);
+      setTimeout(() => setNuevaEstampitaCelebracion(false), 8000);
+      await cargarTurnosYQrs(true);
+    } catch (err: any) {
+      setErrorQrCliente(err?.message || 'No se pudo validar el código QR. Verificá que esté vigente (5 min) y no haya sido utilizado.');
+    } finally {
+      setValidandoQrCliente(false);
+    }
+  }, [cargarTurnosYQrs]);
+
+  useEffect(() => {
+    if (!camaraClienteActiva || !mostrarEscanerCliente) return;
+    let cancelled = false;
+
+    const iniciar = async () => {
+      try {
+        const html5QrCode = new Html5Qrcode('cliente-qr-reader', {
+          formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+          verbose: false,
+        });
+        scannerClienteRef.current = html5QrCode;
+        const scanConfig = {
+          fps: 12,
+          qrbox: (w: number, h: number) => {
+            const size = Math.max(180, Math.min(250, Math.floor(Math.min(w, h) * 0.72)));
+            return { width: size, height: size };
+          },
+        };
+        const onSuccess = async (decodedText: string) => {
+          if (cancelled) return;
+          await detenerCamaraCliente();
+          await procesarQrCliente(decodedText);
+        };
+        try {
+          await html5QrCode.start({ facingMode: 'environment' }, scanConfig, onSuccess, () => {});
+        } catch {
+          await html5QrCode.start({ facingMode: 'user' }, scanConfig, onSuccess, () => {});
+        }
+      } catch {
+        if (!cancelled) {
+          setErrorQrCliente('No se pudo acceder a la cámara. Otorgá permisos al navegador o usá HTTPS, o subí una foto del QR.');
+          setCamaraClienteActiva(false);
+        }
+      }
+    };
+
+    void iniciar();
+    return () => {
+      cancelled = true;
+      void detenerCamaraCliente();
+    };
+  }, [camaraClienteActiva, mostrarEscanerCliente, detenerCamaraCliente, procesarQrCliente]);
+
+  const handleSubirImagenQrCliente = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorQrCliente(null);
+    setValidandoQrCliente(true);
+    try {
+      const tempScanner = new Html5Qrcode('cliente-qr-file-decoder', {
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        verbose: false,
+      });
+      const decoded = await tempScanner.scanFile(file, false);
+      tempScanner.clear();
+      await procesarQrCliente(decoded);
+    } catch {
+      setErrorQrCliente('No se detectó un código QR legible en la imagen seleccionada. Intentá con una foto más nítida.');
+      setValidandoQrCliente(false);
+    } finally {
+      if (fileQrInputRef.current) fileQrInputRef.current.value = '';
+    }
+  };
+
+  const handleCopiarCupon = async (codigo: string) => {
+    try {
+      await navigator.clipboard.writeText(codigo);
+      setCuponCopiado(codigo);
+      setTimeout(() => setCuponCopiado(null), 2500);
+    } catch {}
+  };
 
   useEffect(() => {
     const handler = (e: any) => {
@@ -297,8 +427,14 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
     return items;
   }, [currentUser, tarjetaCliente.historial, turnosUsuario, tarjetasActivas]);
 
-  const totalEstampillas = tarjetasActivas.reduce((acc, item) => acc + item.estampitasActuales, 0);
-  const recompensasDesbloqueadas = tarjetasActivas.reduce((acc, item) => acc + item.totalCanjeadas, 0);
+  const totalEstampillas = Math.max(
+    estampitasBackend,
+    tarjetasActivas.reduce((acc, item) => acc + item.estampitasActuales, 0)
+  );
+  const recompensasDesbloqueadas = Math.max(
+    cuponesReales.length,
+    tarjetasActivas.reduce((acc, item) => acc + item.totalCanjeadas, 0)
+  );
 
   // Renderizador de Estampitas de CORAZÓN que se vuelven ROJAS al obtenerlas
   const renderEstampillas = (actual: number, total: number) => {
@@ -363,16 +499,207 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
             </p>
           </div>
 
-          <div className="flex items-center gap-3 bg-[#FAF8F5] px-4 py-3 rounded-2xl border border-[#EDE8E1] self-start md:self-auto">
-            <div className="w-10 h-10 rounded-full bg-[#7A3B3B] text-white flex items-center justify-center font-bold text-sm shadow-xs">
-              {clienteNombre.charAt(0)}
-            </div>
-            <div>
-              <p className="text-xs text-[#8A7F74]">Titular de Membresía</p>
-              <p className="text-sm font-bold text-[#2A2825]">{clienteNombre}</p>
+          <div className="flex flex-wrap items-center gap-3 self-start md:self-auto">
+            {currentUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  const abrir = !mostrarEscanerCliente;
+                  if (!abrir) void detenerCamaraCliente();
+                  setMostrarEscanerCliente(abrir);
+                  setErrorQrCliente(null);
+                  setResultadoQrCliente(null);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#7A3B3B] hover:bg-[#5E2C2C] text-white text-xs sm:text-sm font-bold shadow-xs transition-all cursor-pointer"
+              >
+                <Camera className="w-4 h-4" />
+                <span>{mostrarEscanerCliente ? 'Ocultar Escáner QR' : 'Escanear QR en Local'}</span>
+              </button>
+            )}
+            <div className="flex items-center gap-3 bg-[#FAF8F5] px-4 py-3 rounded-2xl border border-[#EDE8E1]">
+              <div className="w-10 h-10 rounded-full bg-[#7A3B3B] text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                {clienteNombre.charAt(0)}
+              </div>
+              <div>
+                <p className="text-xs text-[#8A7F74]">Titular de Membresía</p>
+                <p className="text-sm font-bold text-[#2A2825]">{clienteNombre}</p>
+              </div>
             </div>
           </div>
         </div>
+
+        {/* ESCÁNER QR INTEGRADO PARA EL CLIENTE (HU-13) */}
+        {currentUser && mostrarEscanerCliente && (
+          <div className="bg-white rounded-3xl border-2 border-[#7A3B3B]/30 p-6 sm:p-8 shadow-sm space-y-5 animate-in fade-in">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EDE8E1] pb-4">
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold text-[#2A2825] flex items-center gap-2">
+                  <QrCode className="w-5 h-5 text-[#7A3B3B]" />
+                  <span>Escanear Código QR de Fidelización</span>
+                </h2>
+                <p className="text-xs text-[#8A7F74] mt-0.5">
+                  Apuntá tu cámara al código QR exhibido en mostrador (vigencia 5 min) o subí una captura para sumar tu estampita al instante.
+                </p>
+              </div>
+            </div>
+
+            {resultadoQrCliente && (
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm space-y-1.5">
+                <div className="flex items-center gap-2 font-bold">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{resultadoQrCliente.mensaje}</span>
+                </div>
+                {resultadoQrCliente.cuponGenerado && (
+                  <p className="font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    🎉 Cupón desbloqueado: <code>{resultadoQrCliente.cuponGenerado.codigo}</code> ({resultadoQrCliente.cuponGenerado.descuento}% OFF)
+                  </p>
+                )}
+              </div>
+            )}
+
+            {errorQrCliente && (
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{errorQrCliente}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+              <div className="space-y-3">
+                <div id="cliente-qr-reader" className="rounded-2xl overflow-hidden bg-[#FAF8F5] border border-[#EDE8E1] min-h-[220px]" />
+                <div id="cliente-qr-file-decoder" className="hidden" />
+                <div className="flex flex-wrap gap-2">
+                  {camaraClienteActiva ? (
+                    <button
+                      type="button"
+                      onClick={() => void detenerCamaraCliente()}
+                      className="flex-1 py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Detener Cámara
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorQrCliente(null);
+                        setCamaraClienteActiva(true);
+                      }}
+                      className="flex-1 py-2.5 px-4 bg-[#7A3B3B] hover:bg-[#5E2C2C] text-white rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>Abrir Cámara</span>
+                    </button>
+                  )}
+
+                  <input
+                    ref={fileQrInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleSubirImagenQrCliente}
+                    className="hidden"
+                    id="cliente-qr-upload-input"
+                  />
+                  <label
+                    htmlFor="cliente-qr-upload-input"
+                    className="py-2.5 px-4 bg-[#FAF8F5] hover:bg-[#EDE8E1] text-[#3C3530] border border-[#DDD5C8] rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>Leer desde Foto</span>
+                  </label>
+                </div>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void procesarQrCliente(tokenManualCliente);
+                }}
+                className="space-y-3 bg-[#FAF8F5] p-5 rounded-2xl border border-[#EDE8E1]"
+              >
+                <label className="block text-xs font-bold text-[#2A2825]">
+                  Código de respaldo manual
+                </label>
+                <p className="text-[11px] text-[#8A7F74]">
+                  Si tu cámara no enfoca, ingresá o pegá el código del QR provisto en recepción:
+                </p>
+                <input
+                  type="text"
+                  value={tokenManualCliente}
+                  onChange={(e) => setTokenManualCliente(e.target.value)}
+                  placeholder="Ej: EST1.12.177..."
+                  className="w-full px-3.5 py-2.5 bg-white border border-[#EDE8E1] rounded-xl text-xs font-mono text-[#2A2825]"
+                />
+                <button
+                  type="submit"
+                  disabled={validandoQrCliente || !tokenManualCliente.trim()}
+                  className="w-full py-2.5 bg-[#3C3530] hover:bg-[#2A2825] text-white rounded-xl text-xs font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {validandoQrCliente ? 'Validando QR...' : 'Acreditar Estampita'}
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* BILLETERA DE CUPONES GANADOS (HU-13 / RF-11) */}
+        {currentUser && cuponesReales.length > 0 && (
+          <div className="bg-white rounded-3xl border border-emerald-200 p-6 sm:p-8 shadow-xs space-y-4">
+            <div className="flex items-center justify-between border-b border-[#EDE8E1] pb-3">
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold text-[#2A2825] flex items-center gap-2">
+                  <Tag className="w-5 h-5 text-emerald-700" />
+                  <span>Tus Cupones de Descuento Disponibles</span>
+                </h2>
+                <p className="text-xs text-[#8A7F74]">
+                  Usá estos códigos en tu carrito de compras para aplicar automáticamente tu recompensa
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+                {cuponesReales.length} activo{cuponesReales.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {cuponesReales.map(cupon => (
+                <div
+                  key={cupon.cuponId}
+                  className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#EDE8E1] flex items-center justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <code className="px-2.5 py-1 rounded-lg bg-white border border-[#7A3B3B]/30 text-[#7A3B3B] font-mono font-extrabold text-sm">
+                        {cupon.codigo}
+                      </code>
+                      <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                        {cupon.descuento <= 100 ? `${cupon.descuento}% OFF` : `$${cupon.descuento.toLocaleString('es-AR')} OFF`}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#8A7F74]">
+                      Válido hasta {new Date(cupon.fechaExpiracion).toLocaleDateString('es-AR')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopiarCupon(cupon.codigo)}
+                    className="px-3 py-2 rounded-xl bg-white hover:bg-[#EDE8E1] border border-[#DDD5C8] text-xs font-bold text-[#3C3530] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    {cuponCopiado === cupon.codigo ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="text-emerald-700">Copiado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copiar</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Métricas / Stats de Fidelidad */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">

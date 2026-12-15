@@ -19,9 +19,10 @@ import {
   Trash2,
   Layers,
   Gift,
-  Heart
+  Heart,
+  Upload
 } from 'lucide-react';
-import { Html5Qrcode } from 'html5-qrcode';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { usuariosApi, fidelizacionApi, type UsuarioDetalleDto, type TarjetaFidelizacionDto, type ResultadoEscaneoQrDto } from '../../services/api';
 import {
   lealtadService,
@@ -54,6 +55,8 @@ export function ProgramaLealtad() {
   // Escaneo con Cámara
   const [cameraActive, setCameraActive] = useState(false);
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const adminQrFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [qrImagenesPorToken, setQrImagenesPorToken] = useState<Record<string, string>>({});
 
   const [clientesTarjetas, setClientesTarjetas] = useState<ClienteConTarjeta[]>([]);
   const [loading, setLoading] = useState(true);
@@ -90,7 +93,11 @@ export function ProgramaLealtad() {
       ]);
 
       // Convertir los QRs reales pendientes de PostgreSQL al formato de notificaciones de recepción
+      const mapaImagenes: Record<string, string> = {};
       const desdeServidor: SolicitudEstampitaQr[] = (Array.isArray(qrsPendientesApi) ? qrsPendientesApi : []).map(qr => {
+        if (qr.token && qr.qrImageDataUri) {
+          mapaImagenes[qr.token] = qr.qrImageDataUri;
+        }
         const fechaBase = qr.fechaTurno || qr.fechaCreacion || new Date().toISOString();
         const fechaStr = fechaBase.includes('T') ? fechaBase.split('T')[0] : fechaBase;
         const horaStr = fechaBase.includes('T') ? fechaBase.split('T')[1].slice(0, 5) : '00:00';
@@ -118,6 +125,7 @@ export function ProgramaLealtad() {
         s => s.estado !== 'pendiente' || !turnosEnServidor.has(s.turnoId)
       );
 
+      setQrImagenesPorToken(mapaImagenes);
       setSolicitudes([...desdeServidor, ...localesFiltradas]);
       setTiposTarjetas(lealtadService.getTiposTarjetas());
       const clientes: UsuarioDetalleDto[] = await usuariosApi.getClientes().catch(() => [
@@ -208,47 +216,6 @@ export function ProgramaLealtad() {
     };
   }, []);
 
-  // Escaneo con Cámara (soporta cámara trasera en celulares y webcam en PC)
-  const startCamera = async () => {
-    try {
-      setQrError(null);
-      setCameraActive(true);
-      setTimeout(async () => {
-        try {
-          const html5QrCode = new Html5Qrcode('qr-reader-container');
-          scannerRef.current = html5QrCode;
-          const scanConfig = {
-            fps: 12,
-            qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-              const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-              const size = Math.max(180, Math.min(260, Math.floor(minEdge * 0.72)));
-              return { width: size, height: size };
-            },
-          };
-          const onSuccess = async (decodedText: string) => {
-            await stopCamera();
-            await procesarToken(decodedText);
-          };
-
-          try {
-            await html5QrCode.start({ facingMode: 'environment' }, scanConfig, onSuccess, () => {});
-          } catch {
-            // Fallback para computadoras / dispositivos sin cámara trasera
-            await html5QrCode.start({ facingMode: 'user' }, scanConfig, onSuccess, () => {});
-          }
-        } catch (camErr: any) {
-          console.error('Error al iniciar cámara interna:', camErr);
-          setQrError('No se pudo acceder a la cámara. Verificá los permisos del navegador o usá HTTPS.');
-          setCameraActive(false);
-        }
-      }, 200);
-    } catch (err: any) {
-      console.error('Error al iniciar cámara:', err);
-      setQrError('No se pudo acceder a la cámara.');
-      setCameraActive(false);
-    }
-  };
-
   const stopCamera = async () => {
     if (scannerRef.current) {
       try {
@@ -264,11 +231,87 @@ export function ProgramaLealtad() {
     setCameraActive(false);
   };
 
+  // Escaneo con Cámara (montaje seguro con useEffect cuando el contenedor DOM existe)
+  const startCamera = () => {
+    setQrError(null);
+    setCameraActive(true);
+  };
+
   useEffect(() => {
-    return () => {
-      stopCamera();
+    if (!cameraActive || activeTab !== 'validar') {
+      if (scannerRef.current) {
+        void stopCamera();
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const iniciar = async () => {
+      try {
+        const container = document.getElementById('qr-reader-container');
+        if (!container || cancelled) return;
+
+        const html5QrCode = new Html5Qrcode('qr-reader-container', {
+          formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+          verbose: false,
+        });
+        scannerRef.current = html5QrCode;
+        const scanConfig = {
+          fps: 12,
+          qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+            const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+            const size = Math.max(180, Math.min(260, Math.floor(minEdge * 0.72)));
+            return { width: size, height: size };
+          },
+        };
+        const onSuccess = async (decodedText: string) => {
+          if (cancelled) return;
+          await stopCamera();
+          await procesarToken(decodedText);
+        };
+
+        try {
+          await html5QrCode.start({ facingMode: 'environment' }, scanConfig, onSuccess, () => {});
+        } catch {
+          // Fallback para computadoras / dispositivos sin cámara trasera
+          await html5QrCode.start({ facingMode: 'user' }, scanConfig, onSuccess, () => {});
+        }
+      } catch (camErr: any) {
+        if (!cancelled) {
+          console.error('Error al iniciar cámara interna:', camErr);
+          setQrError('No se pudo acceder a la cámara. Verificá los permisos del navegador, usá HTTPS o subí una imagen del QR.');
+          setCameraActive(false);
+        }
+      }
     };
-  }, []);
+
+    void iniciar();
+    return () => {
+      cancelled = true;
+      void stopCamera();
+    };
+  }, [cameraActive, activeTab]);
+
+  const handleEscanearArchivoAdmin = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setQrError(null);
+    setValidatingQr(true);
+    try {
+      const fileScanner = new Html5Qrcode('admin-qr-file-decoder', {
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        verbose: false,
+      });
+      const decoded = await fileScanner.scanFile(file, false);
+      fileScanner.clear();
+      await procesarToken(decoded);
+    } catch {
+      setQrError('No se pudo leer ningún código QR en la imagen seleccionada.');
+      setValidatingQr(false);
+    } finally {
+      if (adminQrFileInputRef.current) adminQrFileInputRef.current.value = '';
+    }
+  };
 
   const procesarToken = async (token: string, tipoTarjetaIdOverride?: string) => {
     if (!token || !token.trim()) return;
@@ -425,8 +468,18 @@ export function ProgramaLealtad() {
     setModalAcreditarManual(true);
   };
 
-  const handleConfirmarAcreditacionManual = () => {
+  const handleConfirmarAcreditacionManual = async () => {
     if (!clienteSeleccionadoManual || !tipoTarjetaSeleccionadaManual) return;
+    // Persistir también en PostgreSQL
+    try {
+      await fidelizacionApi.acumularEstampitas(
+        clienteSeleccionadoManual.usuarioId,
+        1,
+        'Atención en Mostrador (Administración)'
+      );
+    } catch (err) {
+      console.warn('No se pudo sincronizar estampita manual en servidor:', err);
+    }
     const res = lealtadService.acreditarEstampitaDirecta(
       clienteSeleccionadoManual.usuarioId,
       tipoTarjetaSeleccionadaManual,
@@ -916,8 +969,16 @@ export function ProgramaLealtad() {
                             </span>
                           </div>
 
-                          <div className="p-2.5 bg-[#FAF8F5] border border-[#EDE8E1] rounded-xl flex flex-col items-center shrink-0">
-                            <QrCode className="w-10 h-10 text-[#3C3530]" />
+                          <div className="p-2 bg-white border border-[#EDE8E1] rounded-xl flex flex-col items-center shrink-0 shadow-2xs">
+                            {qrImagenesPorToken[sol.codigoQr] ? (
+                              <img
+                                src={qrImagenesPorToken[sol.codigoQr]}
+                                alt={`QR #${sol.turnoId}`}
+                                className="w-20 h-20 object-contain [image-rendering:pixelated]"
+                              />
+                            ) : (
+                              <QrCode className="w-10 h-10 text-[#3C3530]" />
+                            )}
                             <span className="text-[9px] font-mono text-[#8A7F74] mt-1 font-bold">
                               #{sol.turnoId}
                             </span>
@@ -1161,24 +1222,43 @@ export function ProgramaLealtad() {
                 {/* Cámara */}
                 <div className="space-y-3">
                   <div id="qr-reader-container" className="rounded-2xl overflow-hidden bg-black/5 max-w-sm mx-auto" />
-                  {cameraActive ? (
-                    <button
-                      type="button"
-                      onClick={stopCamera}
-                      className="w-full py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-colors"
+                  <div id="admin-qr-file-decoder" className="hidden" />
+                  <div className="flex flex-wrap gap-2">
+                    {cameraActive ? (
+                      <button
+                        type="button"
+                        onClick={stopCamera}
+                        className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-colors"
+                      >
+                        Detener Cámara
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={startCamera}
+                        className="flex-1 py-2.5 bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-2"
+                      >
+                        <Camera className="w-4 h-4" />
+                        <span>Activar Cámara</span>
+                      </button>
+                    )}
+
+                    <input
+                      ref={adminQrFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleEscanearArchivoAdmin}
+                      className="hidden"
+                      id="admin-qr-upload-input"
+                    />
+                    <label
+                      htmlFor="admin-qr-upload-input"
+                      className="py-2.5 px-3.5 bg-white hover:bg-[#EDE8E1] text-[#3C3530] border border-[#DDD5C8] rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
-                      Detener Cámara
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={startCamera}
-                      className="w-full py-2.5 bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-2"
-                    >
-                      <Camera className="w-4 h-4" />
-                      <span>Activar Cámara</span>
-                    </button>
-                  )}
+                      <Upload className="w-4 h-4" />
+                      <span>Desde Foto</span>
+                    </label>
+                  </div>
                 </div>
 
                 <div className="relative my-4">
