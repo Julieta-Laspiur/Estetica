@@ -10,10 +10,12 @@ namespace Estetica.Application.UseCases.Pagos.Commands.ConfirmarPagoWebhook;
 public class ConfirmarPagoWebhookCommandHandler : IRequestHandler<ConfirmarPagoWebhookCommand, bool>
 {
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuditoriaService _auditoria;
 
-    public ConfirmarPagoWebhookCommandHandler(IUnitOfWork unitOfWork)
+    public ConfirmarPagoWebhookCommandHandler(IUnitOfWork unitOfWork, IAuditoriaService auditoria)
     {
         _unitOfWork = unitOfWork;
+        _auditoria = auditoria;
     }
 
     public async Task<bool> Handle(ConfirmarPagoWebhookCommand request, CancellationToken cancellationToken)
@@ -113,8 +115,80 @@ public class ConfirmarPagoWebhookCommandHandler : IRequestHandler<ConfirmarPagoW
             }
         }
 
+        else if (request.EstadoPago == EstadoPago.Rechazado || request.EstadoPago == EstadoPago.Cancelado)
+        {
+            // RF-06 / HU-08: Si el pago falla o se cancela, reintegrar automáticamente el stock reservado en la orden
+            if (pago.OrdenId.HasValue)
+            {
+                var orden = await _unitOfWork.OrdenesCompra.GetWithDetallesAsync(pago.OrdenId.Value, cancellationToken);
+                if (orden != null && orden.Estado == EstadoOrden.Pendiente)
+                {
+                    foreach (var detalle in orden.Detalles)
+                    {
+                        var prod = await _unitOfWork.Productos.GetByIdAsync(detalle.ProductoId, cancellationToken);
+                        if (prod != null)
+                        {
+                            prod.StockActual += detalle.Cantidad;
+                            _unitOfWork.Productos.Update(prod);
+                        }
+                    }
+
+                    orden.Estado = EstadoOrden.Cancelada;
+                    _unitOfWork.OrdenesCompra.Update(orden);
+
+                    await _unitOfWork.Notificaciones.AddAsync(new Notificacion
+                    {
+                        UsuarioId = orden.UsuarioId,
+                        Mensaje = $"El pago para tu Orden de Compra #{orden.OrdenId} fue {request.EstadoPago.ToString().ToLowerInvariant()}. La orden fue cancelada y el stock reservado fue liberado.",
+                        Tipo = TipoNotificacion.ActualizacionOrden,
+                        Leida = false,
+                        Fecha = DateTime.UtcNow
+                    }, cancellationToken);
+
+                    var administradores = await _unitOfWork.Usuarios.GetByRolAsync(RolUsuario.Administrador, cancellationToken);
+                    foreach (var admin in administradores)
+                    {
+                        await _unitOfWork.Notificaciones.AddAsync(new Notificacion
+                        {
+                            UsuarioId = admin.UsuarioId,
+                            Mensaje = $"PAGO {request.EstadoPago.ToString().ToUpperInvariant()}: Orden #{orden.OrdenId} cancelada automáticamente y stock reintegrado al inventario. Ref: {pago.ReferenciaExterna}.",
+                            Tipo = TipoNotificacion.AlertaPago,
+                            Leida = false,
+                            Fecha = DateTime.UtcNow
+                        }, cancellationToken);
+                    }
+                }
+            }
+            else if (pago.TurnoId.HasValue)
+            {
+                var turno = await _unitOfWork.Turnos.GetByIdAsync(pago.TurnoId.Value, cancellationToken);
+                if (turno != null && turno.Estado == EstadoTurno.Pendiente)
+                {
+                    turno.Estado = EstadoTurno.Cancelado;
+                    turno.Motivo = $"Turno cancelado automáticamente: pago {request.EstadoPago.ToString().ToLowerInvariant()} en pasarela.";
+                    _unitOfWork.Turnos.Update(turno);
+
+                    await _unitOfWork.Notificaciones.AddAsync(new Notificacion
+                    {
+                        UsuarioId = turno.UsuarioId,
+                        Mensaje = $"El pago de tu Turno #{turno.TurnoId} fue {request.EstadoPago.ToString().ToLowerInvariant()} y el horario volvió a quedar disponible.",
+                        Tipo = TipoNotificacion.Sistema,
+                        Leida = false,
+                        Fecha = DateTime.UtcNow
+                    }, cancellationToken);
+                }
+            }
+        }
+
         _unitOfWork.Pagos.Update(pago);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await _auditoria.RegistrarEventoAsync(
+            $"PAGO_{request.EstadoPago.ToString().ToUpperInvariant()}",
+            "Pago",
+            pago.PagoId.ToString(),
+            $"Transacción '{pago.ReferenciaExterna}' actualizada a estado '{request.EstadoPago}' por monto ${pago.Monto:F2} (OrdenId: {pago.OrdenId}, TurnoId: {pago.TurnoId}).",
+            cancellationToken: cancellationToken);
 
         return true;
     }

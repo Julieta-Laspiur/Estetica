@@ -35,14 +35,118 @@ public class CarritoController : ControllerBase
         _currentUserService = currentUserService;
     }
 
+    private static CarritoDto MapCarritoDto(Domain.Entities.Carrito? carrito, int usuarioId)
+    {
+        if (carrito == null)
+        {
+            return new CarritoDto
+            {
+                CarritoId = 0,
+                UsuarioId = usuarioId,
+                FechaCreacion = DateTime.UtcNow,
+                Items = new List<ItemCarritoDto>()
+            };
+        }
+
+        return new CarritoDto
+        {
+            CarritoId = carrito.CarritoId,
+            UsuarioId = carrito.UsuarioId,
+            FechaCreacion = carrito.FechaCreacion,
+            Items = carrito.Items.Select(i => new ItemCarritoDto
+            {
+                ItemCarritoId = i.ItemCarritoId,
+                ProductoId = i.ProductoId,
+                NombreProducto = i.Producto?.Nombre ?? string.Empty,
+                Marca = i.Producto?.Marca ?? string.Empty,
+                ImagenUrl = i.Producto?.ImagenUrl,
+                StockActual = i.Producto?.StockActual ?? 0,
+                PrecioUnitario = i.Producto?.Precio ?? i.PrecioUnitario,
+                Cantidad = i.Cantidad
+            }).ToList()
+        };
+    }
+
     /// <summary>
-    /// Agregar un producto al carrito de compras del usuario autenticado.
+    /// Obtener el carrito activo del usuario autenticado desde PostgreSQL (expira automáticamente tras 10 días de inactividad - HU-08).
+    /// </summary>
+    [HttpGet]
+    public async Task<ActionResult<CarritoDto>> GetMiCarrito(CancellationToken cancellationToken)
+    {
+        var usuarioId = _currentUserService.UsuarioId;
+        if (!usuarioId.HasValue)
+        {
+            return Unauthorized(new { message = "Debés iniciar sesión para consultar tu carrito." });
+        }
+
+        var carrito = await _unitOfWork.Carritos.GetCarritoActivoByUsuarioIdAsync(usuarioId.Value, cancellationToken);
+        return Ok(MapCarritoDto(carrito, usuarioId.Value));
+    }
+
+    /// <summary>
+    /// Agregar un producto al carrito de compras del usuario autenticado (persistido en PostgreSQL).
     /// </summary>
     [HttpPost("items")]
     public async Task<ActionResult<CarritoDto>> AgregarItem([FromBody] AgregarItemCarritoCommand command)
     {
-        var carrito = await _mediator.Send(command);
+        var usuarioId = _currentUserService.UsuarioId ?? command.UsuarioId;
+        var carrito = await _mediator.Send(command with { UsuarioId = usuarioId });
         return Ok(carrito);
+    }
+
+    /// <summary>
+    /// Actualizar la cantidad exacta de un producto en el carrito activo de PostgreSQL, validando stock máximo (HU-08).
+    /// Si cantidad &lt;= 0, elimina el ítem del carrito.
+    /// </summary>
+    [HttpPut("items/{productoId:int}")]
+    public async Task<ActionResult<CarritoDto>> ActualizarCantidadItem(
+        int productoId,
+        [FromBody] ActualizarCantidadCarritoRequest request,
+        CancellationToken cancellationToken)
+    {
+        var usuarioId = _currentUserService.UsuarioId;
+        if (!usuarioId.HasValue)
+        {
+            return Unauthorized(new { message = "Debés iniciar sesión para modificar tu carrito." });
+        }
+
+        var carrito = await _unitOfWork.Carritos.GetCarritoActivoByUsuarioIdAsync(usuarioId.Value, cancellationToken);
+        if (carrito == null)
+        {
+            return Ok(MapCarritoDto(null, usuarioId.Value));
+        }
+
+        var item = carrito.Items.FirstOrDefault(i => i.ProductoId == productoId);
+        if (item == null)
+        {
+            return Ok(MapCarritoDto(carrito, usuarioId.Value));
+        }
+
+        if (request.Cantidad <= 0)
+        {
+            carrito.Items.Remove(item);
+        }
+        else
+        {
+            var producto = await _unitOfWork.Productos.GetByIdAsync(productoId, cancellationToken);
+            if (producto == null || !producto.Activo)
+            {
+                throw new BusinessRuleException("El producto ya no se encuentra disponible.");
+            }
+
+            if (request.Cantidad > producto.StockActual)
+            {
+                throw new BusinessRuleException($"No podés superar el stock disponible ({producto.StockActual} unidades) para '{producto.Nombre}'.");
+            }
+
+            item.Cantidad = request.Cantidad;
+            item.PrecioUnitario = producto.Precio;
+        }
+
+        carrito.FechaCreacion = DateTime.UtcNow;
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return Ok(MapCarritoDto(carrito, usuarioId.Value));
     }
 
     /// <summary>
@@ -51,17 +155,134 @@ public class CarritoController : ControllerBase
     [HttpDelete("items")]
     public async Task<ActionResult<CarritoDto>> QuitarItem([FromBody] QuitarItemCarritoCommand command)
     {
-        var carrito = await _mediator.Send(command);
+        var usuarioId = _currentUserService.UsuarioId ?? command.UsuarioId;
+        var carrito = await _mediator.Send(command with { UsuarioId = usuarioId });
         return Ok(carrito);
     }
 
     /// <summary>
-    /// Convertir el carrito de compras en una Orden de Compra y descontar el stock.
+    /// Vaciar completamente el carrito activo del usuario autenticado en PostgreSQL.
+    /// </summary>
+    [HttpDelete]
+    public async Task<IActionResult> VaciarCarrito(CancellationToken cancellationToken)
+    {
+        var usuarioId = _currentUserService.UsuarioId;
+        if (!usuarioId.HasValue)
+        {
+            return Unauthorized();
+        }
+
+        var carrito = await _unitOfWork.Carritos.GetCarritoActivoByUsuarioIdAsync(usuarioId.Value, cancellationToken);
+        if (carrito != null && carrito.Items.Any())
+        {
+            carrito.Items.Clear();
+            carrito.FechaCreacion = DateTime.UtcNow;
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Fusiona ítems del carrito de invitado con el carrito activo del cliente en PostgreSQL al iniciar sesión (HU-08).
+    /// </summary>
+    [HttpPost("sincronizar")]
+    public async Task<ActionResult<CarritoDto>> SincronizarCarrito(
+        [FromBody] SincronizarCarritoRequest request,
+        CancellationToken cancellationToken)
+    {
+        var usuarioId = _currentUserService.UsuarioId;
+        if (!usuarioId.HasValue)
+        {
+            return Unauthorized(new { message = "Debés iniciar sesión para sincronizar el carrito." });
+        }
+
+        var carrito = await _unitOfWork.Carritos.GetCarritoActivoByUsuarioIdAsync(usuarioId.Value, cancellationToken);
+        if (request.Items != null && request.Items.Count > 0)
+        {
+            if (carrito == null)
+            {
+                carrito = new Domain.Entities.Carrito
+                {
+                    UsuarioId = usuarioId.Value,
+                    FechaCreacion = DateTime.UtcNow,
+                    Estado = EstadoCarrito.Activo
+                };
+                await _unitOfWork.Carritos.AddAsync(carrito, cancellationToken);
+            }
+
+            foreach (var itemReq in request.Items.Where(i => i.ProductoId > 0 && i.Cantidad > 0))
+            {
+                var producto = await _unitOfWork.Productos.GetByIdAsync(itemReq.ProductoId, cancellationToken);
+                if (producto == null || !producto.Activo || producto.StockActual <= 0)
+                {
+                    continue;
+                }
+
+                var existente = carrito.Items.FirstOrDefault(i => i.ProductoId == producto.ProductoId);
+                if (existente != null)
+                {
+                    existente.Cantidad = Math.Min(producto.StockActual, existente.Cantidad + itemReq.Cantidad);
+                    existente.PrecioUnitario = producto.Precio;
+                }
+                else
+                {
+                    carrito.Items.Add(new ItemCarrito
+                    {
+                        Carrito = carrito,
+                        ProductoId = producto.ProductoId,
+                        Producto = producto,
+                        Cantidad = Math.Min(producto.StockActual, itemReq.Cantidad),
+                        PrecioUnitario = producto.Precio
+                    });
+                }
+            }
+
+            carrito.FechaCreacion = DateTime.UtcNow;
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        return Ok(MapCarritoDto(carrito, usuarioId.Value));
+    }
+
+    /// <summary>
+    /// Listar los cupones de descuento activos y vigentes disponibles para el usuario autenticado.
+    /// </summary>
+    [HttpGet("mis-cupones")]
+    public async Task<ActionResult<IReadOnlyList<CuponDisponibleDto>>> GetMisCupones(CancellationToken cancellationToken)
+    {
+        var usuarioId = _currentUserService.UsuarioId;
+        if (!usuarioId.HasValue)
+        {
+            return Unauthorized();
+        }
+
+        var cupones = await _unitOfWork.Cupones.GetActivosByUsuarioIdAsync(usuarioId.Value, cancellationToken);
+        var resultado = cupones.Select(c => new CuponDisponibleDto
+        {
+            CuponId = c.CuponId,
+            Codigo = c.Codigo,
+            Descuento = c.Descuento,
+            EsPorcentaje = c.Descuento > 0m && c.Descuento <= 100m,
+            FechaExpiracion = c.FechaExpiracion
+        }).ToList();
+
+        return Ok(resultado);
+    }
+
+    /// <summary>
+    /// Convertir el carrito de compras en una Orden de Compra y descontar el stock. Validación anti-IDOR (RNF-03).
     /// </summary>
     [HttpPost("orden")]
     public async Task<ActionResult<OrdenCompraDto>> GenerarOrdenCompra([FromBody] GenerarOrdenCompraCommand command)
     {
-        var orden = await _mediator.Send(command);
+        if (!_currentUserService.UsuarioId.HasValue)
+        {
+            return Unauthorized();
+        }
+
+        var comandoSeguro = command with { UsuarioId = _currentUserService.UsuarioId.Value };
+        var orden = await _mediator.Send(comandoSeguro);
         return CreatedAtAction(nameof(GenerarOrdenCompra), new { id = orden.OrdenId }, orden);
     }
 
@@ -72,7 +293,10 @@ public class CarritoController : ControllerBase
     [HttpPost("checkout-directo")]
     public async Task<ActionResult<OrdenCompraDto>> CheckoutDirecto([FromBody] CheckoutDirectoRequest request, CancellationToken cancellationToken)
     {
-        var usuarioId = _currentUserService.UsuarioId ?? request.UsuarioId;
+        bool esStaff = _currentUserService.EstaEnRol("Administrador") || _currentUserService.EstaEnRol("Recepcionista");
+        var usuarioId = esStaff
+            ? (request.UsuarioId ?? _currentUserService.UsuarioId)
+            : _currentUserService.UsuarioId;
         if (!usuarioId.HasValue || usuarioId.Value <= 0)
         {
             return Unauthorized(new { message = "Debés iniciar sesión para finalizar tu compra." });
@@ -136,9 +360,38 @@ public class CarritoController : ControllerBase
 
         var costoEnvio = Math.Max(0m, request.CostoEnvio);
         var descuento = Math.Max(0m, Math.Min(subtotal, request.Descuento));
+
+        // Validar y marcar como usado el cupón de descuento si se envió código (HU-13 / HU-09)
+        if (!string.IsNullOrWhiteSpace(request.CodigoCupon))
+        {
+            var cupon = await _unitOfWork.Cupones.GetByCodigoValidoAsync(request.CodigoCupon, usuarioId.Value, cancellationToken);
+            if (cupon == null)
+            {
+                throw new BusinessRuleException($"El cupón '{request.CodigoCupon}' no es válido, se encuentra vencido o ya fue utilizado.");
+            }
+
+            bool esPorcentaje = cupon.Descuento > 0m && cupon.Descuento <= 100m;
+            var descuentoCupon = esPorcentaje
+                ? Math.Round(subtotal * (cupon.Descuento / 100m), 2)
+                : Math.Min(subtotal, cupon.Descuento);
+
+            descuento = Math.Min(subtotal, descuento + descuentoCupon);
+            cupon.Estado = EstadoCupon.Usado;
+            _unitOfWork.Cupones.Update(cupon);
+        }
+
         orden.Total = Math.Max(0m, subtotal - descuento + costoEnvio);
 
         await _unitOfWork.OrdenesCompra.AddAsync(orden, cancellationToken);
+
+        // Marcar como procesado el carrito activo en PostgreSQL para mantenerlo sincronizado
+        var carritoActivo = await _unitOfWork.Carritos.GetCarritoActivoByUsuarioIdAsync(usuarioId.Value, cancellationToken);
+        if (carritoActivo != null)
+        {
+            carritoActivo.Estado = EstadoCarrito.Procesado;
+            _unitOfWork.Carritos.Update(carritoActivo);
+        }
+
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return Ok(new OrdenCompraDto
@@ -158,7 +411,8 @@ public class CarritoController : ControllerBase
     [HttpPost("cupon")]
     public async Task<ActionResult<CuponDescuentoDto>> AplicarCupon([FromBody] AplicarCuponDescuentoCommand command)
     {
-        var resultado = await _mediator.Send(command);
+        var usuarioId = _currentUserService.UsuarioId ?? command.UsuarioId;
+        var resultado = await _mediator.Send(command with { UsuarioId = usuarioId });
         return Ok(resultado);
     }
 
@@ -219,4 +473,24 @@ public class CheckoutDirectoRequest
     public List<CheckoutDirectoItemRequest> Items { get; set; } = new();
     public decimal CostoEnvio { get; set; } = 0;
     public decimal Descuento { get; set; } = 0;
+    public string? CodigoCupon { get; set; }
+}
+
+public class ActualizarCantidadCarritoRequest
+{
+    public int Cantidad { get; set; }
+}
+
+public class SincronizarCarritoRequest
+{
+    public List<CheckoutDirectoItemRequest> Items { get; set; } = new();
+}
+
+public class CuponDisponibleDto
+{
+    public int CuponId { get; set; }
+    public string Codigo { get; set; } = string.Empty;
+    public decimal Descuento { get; set; }
+    public bool EsPorcentaje { get; set; }
+    public DateTime FechaExpiracion { get; set; }
 }

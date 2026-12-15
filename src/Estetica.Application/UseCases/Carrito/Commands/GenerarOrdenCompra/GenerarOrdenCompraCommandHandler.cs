@@ -51,7 +51,10 @@ public class GenerarOrdenCompraCommandHandler : IRequestHandler<GenerarOrdenComp
             cupon = await _unitOfWork.Cupones.GetByCodigoValidoAsync(request.CodigoCupon, request.UsuarioId, cancellationToken);
             if (cupon != null)
             {
-                descuentoMonto = cupon.Descuento;
+                bool esPorcentaje = cupon.Descuento > 0m && cupon.Descuento <= 100m;
+                descuentoMonto = esPorcentaje
+                    ? Math.Round(totalBruto * (cupon.Descuento / 100m), 2)
+                    : Math.Min(totalBruto, cupon.Descuento);
                 cupon.Estado = EstadoCupon.Usado;
                 _unitOfWork.Cupones.Update(cupon);
             }

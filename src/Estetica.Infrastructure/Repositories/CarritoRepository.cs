@@ -14,9 +14,20 @@ public class CarritoRepository : Repository<Carrito>, ICarritoRepository
 
     public async Task<Carrito?> GetCarritoActivoByUsuarioIdAsync(int usuarioId, CancellationToken cancellationToken = default)
     {
-        return await _dbSet
+        var carrito = await _dbSet
             .Include(c => c.Items).ThenInclude(i => i.Producto)
             .FirstOrDefaultAsync(c => c.UsuarioId == usuarioId && c.Estado == EstadoCarrito.Activo, cancellationToken);
+
+        // Regla HU-08: Los carritos se eliminan/expiran luego de 10 días de inactividad
+        if (carrito != null && (DateTime.UtcNow - carrito.FechaCreacion).TotalDays > 10)
+        {
+            carrito.Estado = EstadoCarrito.Abandonado;
+            carrito.Items.Clear();
+            await _context.SaveChangesAsync(cancellationToken);
+            return null;
+        }
+
+        return carrito;
     }
 
     public async Task<Carrito?> GetWithItemsAsync(int carritoId, CancellationToken cancellationToken = default)

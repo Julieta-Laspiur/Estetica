@@ -70,17 +70,24 @@ public class AgregarItemCarritoCommandHandler : IRequestHandler<AgregarItemCarri
             });
         }
 
+        // Renovar marca temporal de actividad (vigencia 10 días HU-08)
+        carrito.FechaCreacion = DateTime.UtcNow;
+
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return new CarritoDto
         {
             CarritoId = carrito.CarritoId,
             UsuarioId = carrito.UsuarioId,
+            FechaCreacion = carrito.FechaCreacion,
             Items = carrito.Items.Select(i => new ItemCarritoDto
             {
                 ItemCarritoId = i.ItemCarritoId,
                 ProductoId = i.ProductoId,
                 NombreProducto = i.Producto?.Nombre ?? producto.Nombre,
+                Marca = i.Producto?.Marca ?? producto.Marca,
+                ImagenUrl = i.Producto?.ImagenUrl ?? producto.ImagenUrl,
+                StockActual = i.Producto?.StockActual ?? producto.StockActual,
                 PrecioUnitario = i.PrecioUnitario,
                 Cantidad = i.Cantidad
             }).ToList()

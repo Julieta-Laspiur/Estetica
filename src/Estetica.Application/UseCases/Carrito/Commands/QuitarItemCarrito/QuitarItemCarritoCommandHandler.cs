@@ -37,17 +37,22 @@ public class QuitarItemCarritoCommandHandler : IRequestHandler<QuitarItemCarrito
             item.Cantidad -= request.CantidadAQuitar.Value;
         }
 
+        carrito.FechaCreacion = DateTime.UtcNow;
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return new CarritoDto
         {
             CarritoId = carrito.CarritoId,
             UsuarioId = carrito.UsuarioId,
+            FechaCreacion = carrito.FechaCreacion,
             Items = carrito.Items.Select(i => new ItemCarritoDto
             {
                 ItemCarritoId = i.ItemCarritoId,
                 ProductoId = i.ProductoId,
                 NombreProducto = i.Producto?.Nombre ?? string.Empty,
+                Marca = i.Producto?.Marca ?? string.Empty,
+                ImagenUrl = i.Producto?.ImagenUrl,
+                StockActual = i.Producto?.StockActual ?? 0,
                 PrecioUnitario = i.PrecioUnitario,
                 Cantidad = i.Cantidad
             }).ToList()
