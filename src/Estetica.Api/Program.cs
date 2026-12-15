@@ -1,5 +1,6 @@
 using System.Text;
 using System.Threading.RateLimiting;
+using Estetica.Api.Json;
 using Estetica.Api.Middleware;
 using Estetica.Api.OpenApi;
 using Estetica.Api.Services;
@@ -102,8 +103,13 @@ builder.Services.AddRateLimiter(options =>
             }));
 });
 
-// Controladores y documentación OpenAPI
-builder.Services.AddControllers();
+// Controladores, deserialización flexible de enums y documentación OpenAPI
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.Converters.Add(new FlexibleEnumJsonConverterFactory());
+    });
+builder.Services.AddHostedService<ExpiracionTurnosBackgroundService>();
 builder.Services.AddOpenApi(options =>
 {
     options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
