@@ -1,4 +1,3 @@
-using System.Text;
 using Estetica.Application.Common.Exceptions;
 using Estetica.Application.Interfaces;
 using Estetica.Application.UseCases.Pagos.DTOs;
@@ -10,11 +9,16 @@ namespace Estetica.Application.UseCases.Pagos.Commands.GenerarQrToken;
 
 public class GenerarQrTokenCommandHandler : IRequestHandler<GenerarQrTokenCommand, QrTokenDto>
 {
+    private const int MinutosValidezQr = 5;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IQrCodeGeneratorService _qrCodeGeneratorService;
 
-    public GenerarQrTokenCommandHandler(IUnitOfWork unitOfWork)
+    public GenerarQrTokenCommandHandler(
+        IUnitOfWork unitOfWork,
+        IQrCodeGeneratorService qrCodeGeneratorService)
     {
         _unitOfWork = unitOfWork;
+        _qrCodeGeneratorService = qrCodeGeneratorService;
     }
 
     public async Task<QrTokenDto> Handle(GenerarQrTokenCommand request, CancellationToken cancellationToken)
@@ -30,7 +34,13 @@ public class GenerarQrTokenCommandHandler : IRequestHandler<GenerarQrTokenComman
             throw new BusinessRuleException($"No se puede generar un código QR para un pago que no se encuentra Aprobado (Estado actual: '{pago.Estado}').");
         }
 
-        if (pago.QrToken != null)
+        if (pago.QrToken != null && pago.QrToken.Usado)
+        {
+            throw new BusinessRuleException($"El código QR del pago #{pago.PagoId} ya fue utilizado. Los códigos son de un solo uso.");
+        }
+
+        var ahora = DateTime.UtcNow;
+        if (pago.QrToken != null && !pago.QrToken.Usado && pago.QrToken.FechaExpiracion > ahora)
         {
             return new QrTokenDto
             {
@@ -43,20 +53,33 @@ public class GenerarQrTokenCommandHandler : IRequestHandler<GenerarQrTokenComman
             };
         }
 
-        var tokenData = $"{pago.PagoId}:{pago.ReferenciaExterna}:{DateTime.UtcNow.Ticks}";
-        var tokenBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(tokenData));
+        var expiracion = ahora.AddMinutes(MinutosValidezQr);
+        var tokenFirmado = _qrCodeGeneratorService.GenerarTokenFirmado(pago.PagoId, expiracion);
 
-        var qrToken = new QrToken
+        QrToken qrToken;
+        if (pago.QrToken != null)
         {
-            PagoId = pago.PagoId,
-            TokenBase64 = tokenBase64,
-            FechaCreacion = DateTime.UtcNow,
-            FechaExpiracion = DateTime.UtcNow.AddDays(7),
-            Usado = false
-        };
+            pago.QrToken.TokenBase64 = tokenFirmado;
+            pago.QrToken.FechaCreacion = ahora;
+            pago.QrToken.FechaExpiracion = expiracion;
+            pago.QrToken.Usado = false;
+            qrToken = pago.QrToken;
+            _unitOfWork.QrTokens.Update(qrToken);
+        }
+        else
+        {
+            qrToken = new QrToken
+            {
+                PagoId = pago.PagoId,
+                TokenBase64 = tokenFirmado,
+                FechaCreacion = ahora,
+                FechaExpiracion = expiracion,
+                Usado = false
+            };
+            pago.QrToken = qrToken;
+            await _unitOfWork.QrTokens.AddAsync(qrToken, cancellationToken);
+        }
 
-        pago.QrToken = qrToken;
-        _unitOfWork.Pagos.Update(pago);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return new QrTokenDto

@@ -1,4 +1,3 @@
-using System.Text;
 using Estetica.Application.Common.Exceptions;
 using Estetica.Application.Interfaces;
 using Estetica.Application.UseCases.FidelizacionHistorial.DTOs;
@@ -10,6 +9,7 @@ namespace Estetica.Application.UseCases.FidelizacionHistorial.Commands.GenerarQr
 
 public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoCommand, QrFidelizacionDto>
 {
+    private const int MinutosValidezQr = 5;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IQrCodeGeneratorService _qrCodeGeneratorService;
 
@@ -29,24 +29,23 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
             throw new NotFoundException("Turno", request.TurnoId);
         }
 
-        if (turno.Estado == EstadoTurno.Cancelado)
+        if (turno.Estado == EstadoTurno.Cancelado || turno.Estado == EstadoTurno.Ausente || turno.Estado == EstadoTurno.Bloqueado)
         {
-            throw new BusinessRuleException("No se puede habilitar código QR de estampita para un turno cancelado.");
+            throw new BusinessRuleException($"No se puede habilitar código QR de estampita para un turno en estado '{turno.Estado}'.");
         }
 
-        // Marcar el turno como Completado si aún estaba Pendiente, Confirmado o EnProceso
-        if (turno.Estado != EstadoTurno.Completado)
-        {
-            turno.Estado = EstadoTurno.Completado;
-            _unitOfWork.Turnos.Update(turno);
-        }
-
-        // Buscar si ya existe un Pago aprobado para este turno
+        // Seguridad anti-fraude (RN-07): Un turno pendiente sin pago aprobado no puede generar QR de fidelización
         var pago = turno.Pagos.FirstOrDefault(p => p.Estado == EstadoPago.Aprobado);
+        if (pago == null && turno.Estado == EstadoTurno.Pendiente)
+        {
+            throw new BusinessRuleException(
+                "No se puede habilitar el código QR porque el turno aún se encuentra Pendiente de pago. Confirmá o registrá el pago primero.");
+        }
 
+        // Si el turno ya fue Confirmado/EnProceso/Completado por administración pero no tenía registro Pago asociado,
+        // registramos el pago aprobado correspondiente para garantizar trazabilidad contable con el QrToken.
         if (pago == null)
         {
-            // Registrar pago presencial completado
             pago = new Pago
             {
                 TurnoId = turno.TurnoId,
@@ -60,14 +59,21 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
-        // Cargar con QrToken
+        // Marcar el turno como Completado si aún estaba Confirmado o EnProceso
+        if (turno.Estado != EstadoTurno.Completado)
+        {
+            turno.Estado = EstadoTurno.Completado;
+            _unitOfWork.Turnos.Update(turno);
+        }
+
+        // Cargar pago con su QrToken
         var pagoConQr = await _unitOfWork.Pagos.GetWithQrTokenAsync(pago.PagoId, cancellationToken);
         if (pagoConQr == null)
         {
             throw new NotFoundException("Pago", pago.PagoId);
         }
 
-        // Si ya fue usado el QR, no permitir duplicar estampitas para este turno
+        // Si ya fue usado el QR, no permitir duplicar estampitas para este turno (One-Time Token)
         if (pagoConQr.QrToken != null && pagoConQr.QrToken.Usado)
         {
             throw new BusinessRuleException(
@@ -76,23 +82,25 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
 
         QrToken qrToken;
         bool recienGenerado = false;
+        var ahora = DateTime.UtcNow;
 
-        // Reutilizar si ya existe uno activo (no usado y no expirado)
-        if (pagoConQr.QrToken != null && !pagoConQr.QrToken.Usado && pagoConQr.QrToken.FechaExpiracion > DateTime.UtcNow)
+        // Reutilizar si ya existe uno activo (no usado y dentro de su ventana estricta de 5 minutos)
+        if (pagoConQr.QrToken != null && !pagoConQr.QrToken.Usado && pagoConQr.QrToken.FechaExpiracion > ahora)
         {
             qrToken = pagoConQr.QrToken;
         }
         else
         {
             recienGenerado = true;
-            // Token compacto de alta legibilidad para escaneo instantáneo desde pantalla de celular (15 min de validez)
-            var tokenCompacto = $"FID-{pagoConQr.PagoId}-{Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()}";
+            // Expiración estricta de 5 minutos + firma criptográfica HMAC-SHA256 (proyecto.md / RN-07)
+            var expiracion = ahora.AddMinutes(MinutosValidezQr);
+            var tokenFirmado = _qrCodeGeneratorService.GenerarTokenFirmado(pagoConQr.PagoId, expiracion);
 
             if (pagoConQr.QrToken != null)
             {
-                pagoConQr.QrToken.TokenBase64 = tokenCompacto;
-                pagoConQr.QrToken.FechaCreacion = DateTime.UtcNow;
-                pagoConQr.QrToken.FechaExpiracion = DateTime.UtcNow.AddMinutes(15);
+                pagoConQr.QrToken.TokenBase64 = tokenFirmado;
+                pagoConQr.QrToken.FechaCreacion = ahora;
+                pagoConQr.QrToken.FechaExpiracion = expiracion;
                 pagoConQr.QrToken.Usado = false;
                 qrToken = pagoConQr.QrToken;
                 _unitOfWork.QrTokens.Update(qrToken);
@@ -102,9 +110,9 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
                 qrToken = new QrToken
                 {
                     PagoId = pagoConQr.PagoId,
-                    TokenBase64 = tokenCompacto,
-                    FechaCreacion = DateTime.UtcNow,
-                    FechaExpiracion = DateTime.UtcNow.AddMinutes(15),
+                    TokenBase64 = tokenFirmado,
+                    FechaCreacion = ahora,
+                    FechaExpiracion = expiracion,
                     Usado = false
                 };
                 pagoConQr.QrToken = qrToken;
@@ -114,8 +122,9 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
-        var qrSvg = _qrCodeGeneratorService.GenerarQrSvg(qrToken.TokenBase64);
-        var qrPngDataUri = _qrCodeGeneratorService.GenerarQrPngDataUri(qrToken.TokenBase64);
+        var contenidoQr = _qrCodeGeneratorService.ConstruirContenidoEscaneable(qrToken.TokenBase64);
+        var qrSvg = _qrCodeGeneratorService.GenerarQrSvg(contenidoQr);
+        var qrPngDataUri = _qrCodeGeneratorService.GenerarQrPngDataUri(contenidoQr);
 
         var clienteNombre = turno.Usuario != null
             ? $"{turno.Usuario.Nombre} {turno.Usuario.Apellido}".Trim()
@@ -127,7 +136,7 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
 
         var servicioNombre = turno.TurnoServicios.FirstOrDefault()?.Servicio?.Nombre ?? "Tratamiento Estético";
 
-        // Notificar a Administradores y al Cliente cuando se habilita el QR por primera vez
+        // Notificar a Administradores y al Cliente cuando se habilita el QR
         if (recienGenerado)
         {
             var admins = await _unitOfWork.Usuarios.GetByRolAsync(RolUsuario.Administrador, cancellationToken);
@@ -136,20 +145,20 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
                 await _unitOfWork.Notificaciones.AddAsync(new Notificacion
                 {
                     UsuarioId = admin.UsuarioId,
-                    Mensaje = $"QR de fidelización habilitado para {clienteNombre} ({servicioNombre} - Turno #{turno.TurnoId}). Escaneá el código desde su perfil para acreditar su corazón.",
+                    Mensaje = $"QR de fidelización habilitado (5 min) para {clienteNombre} ({servicioNombre} - Turno #{turno.TurnoId}). Escaneá el código desde su perfil para acreditar su corazón.",
                     Tipo = TipoNotificacion.Promocion,
                     Leida = false,
-                    Fecha = DateTime.UtcNow
+                    Fecha = ahora
                 }, cancellationToken);
             }
 
             await _unitOfWork.Notificaciones.AddAsync(new Notificacion
             {
                 UsuarioId = turno.UsuarioId,
-                Mensaje = $"¡Tu código QR de fidelización para {servicioNombre} ya está habilitado! Abrí 'Mi Tarjeta' y mostralo en recepción para sumar tu corazón.",
+                Mensaje = $"¡Tu código QR de fidelización para {servicioNombre} ya está habilitado por 5 minutos! Abrí 'Mi Tarjeta' y mostralo en recepción para sumar tu corazón.",
                 Tipo = TipoNotificacion.Promocion,
                 Leida = false,
-                Fecha = DateTime.UtcNow
+                Fecha = ahora
             }, cancellationToken);
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -166,6 +175,7 @@ public class GenerarQrTurnoCommandHandler : IRequestHandler<GenerarQrTurnoComman
             ProfesionalNombre = profesionalNombre,
             FechaTurno = turno.FechaHoraInicio,
             Token = qrToken.TokenBase64,
+            QrContenido = contenidoQr,
             QrSvg = qrSvg,
             QrImageDataUri = qrPngDataUri,
             FechaCreacion = qrToken.FechaCreacion,

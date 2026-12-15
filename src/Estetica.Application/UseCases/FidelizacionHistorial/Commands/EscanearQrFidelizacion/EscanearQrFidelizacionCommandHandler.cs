@@ -11,13 +11,19 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUserService _currentUserService;
+    private readonly IQrCodeGeneratorService _qrCodeGeneratorService;
+    private readonly IAuditoriaService _auditoria;
 
     public EscanearQrFidelizacionCommandHandler(
         IUnitOfWork unitOfWork,
-        ICurrentUserService currentUserService)
+        ICurrentUserService currentUserService,
+        IQrCodeGeneratorService qrCodeGeneratorService,
+        IAuditoriaService auditoria)
     {
         _unitOfWork = unitOfWork;
         _currentUserService = currentUserService;
+        _qrCodeGeneratorService = qrCodeGeneratorService;
+        _auditoria = auditoria;
     }
 
     public async Task<ResultadoEscaneoQrDto> Handle(EscanearQrFidelizacionCommand request, CancellationToken cancellationToken)
@@ -27,7 +33,20 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
             throw new BusinessRuleException("El token del código QR no puede estar vacío.");
         }
 
-        var qrToken = await _unitOfWork.QrTokens.GetByTokenAsync(request.Token.Trim(), cancellationToken);
+        // Extraer el token limpio incluso si la cámara leyó la URL completa (?qr_token=...)
+        var tokenLimpio = _qrCodeGeneratorService.ExtraerTokenDeContenidoEscaneado(request.Token);
+        if (string.IsNullOrWhiteSpace(tokenLimpio))
+        {
+            throw new BusinessRuleException("El código QR escaneado no contiene un token de fidelización válido.");
+        }
+
+        // Verificar integridad criptográfica HMAC-SHA256 antes de consultar BD
+        if (!_qrCodeGeneratorService.ValidarFirmaToken(tokenLimpio))
+        {
+            throw new BusinessRuleException("Firma criptográfica inválida. El código QR fue adulterado o no fue emitido por este centro estético.");
+        }
+
+        var qrToken = await _unitOfWork.QrTokens.GetByTokenAsync(tokenLimpio, cancellationToken);
         if (qrToken == null)
         {
             throw new NotFoundException("Código QR de fidelización no encontrado o no emitido por este centro.");
@@ -35,19 +54,26 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
 
         if (qrToken.Usado)
         {
-            throw new BusinessRuleException("Este código QR ya fue utilizado anteriormente. Los códigos son de uso único.");
+            throw new BusinessRuleException("Este código QR ya fue utilizado anteriormente. Los códigos son de uso único (One-Time Token).");
         }
 
         if (DateTime.UtcNow > qrToken.FechaExpiracion)
         {
             throw new BusinessRuleException(
-                $"El código QR ha expirado. Pedile al profesional que lo habilite nuevamente (Expiró a las {qrToken.FechaExpiracion:HH:mm:ss} UTC).");
+                $"El código QR ha expirado (ventana estricta de 5 minutos). Solicitá generar uno nuevo (expiró a las {qrToken.FechaExpiracion:HH:mm:ss} UTC).");
+        }
+
+        // Validación Transaccional Unicista (proyecto.md): El QR debe estar ligado a un pago real y Aprobado
+        if (qrToken.Pago == null || qrToken.Pago.Estado != EstadoPago.Aprobado)
+        {
+            throw new BusinessRuleException(
+                "No se puede acreditar la estampita porque el pago asociado a este código QR no se encuentra Aprobado.");
         }
 
         // Determinar a qué usuario corresponde la estampita:
-        // Si el QR está asociado a un Pago de un Turno, el beneficiario es SIEMPRE el cliente de ese Turno
+        // Si el QR está asociado a un Pago de un Turno o una Orden, el beneficiario es SIEMPRE el cliente titular de esa operación (RN: personales e intransferibles)
         int usuarioId = 0;
-        if (qrToken.Pago != null && qrToken.Pago.TurnoId.HasValue)
+        if (qrToken.Pago.TurnoId.HasValue)
         {
             var turno = await _unitOfWork.Turnos.GetByIdAsync(qrToken.Pago.TurnoId.Value, cancellationToken);
             if (turno != null)
@@ -55,7 +81,7 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
                 usuarioId = turno.UsuarioId;
             }
         }
-        else if (qrToken.Pago != null && qrToken.Pago.OrdenId.HasValue)
+        else if (qrToken.Pago.OrdenId.HasValue)
         {
             var orden = await _unitOfWork.OrdenesCompra.GetByIdAsync(qrToken.Pago.OrdenId.Value, cancellationToken);
             if (orden != null)
@@ -64,22 +90,25 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
             }
         }
 
-        // Si no se dedujo del turno/orden, verificar si se especificó explícitamente en el request
         if (usuarioId == 0)
         {
-            usuarioId = request.UsuarioId ?? 0;
-        }
-
-        // Fallback final: si fue el propio cliente quien escaneó su propio QR
-        if (usuarioId == 0)
-        {
-            usuarioId = _currentUserService.UsuarioId ?? 0;
+            usuarioId = request.UsuarioId ?? _currentUserService.UsuarioId ?? 0;
         }
 
         if (usuarioId == 0)
         {
             throw new BusinessRuleException(
                 "No se pudo determinar el cliente beneficiario para acreditar la estampita de fidelización.");
+        }
+
+        // Anti-fraude / Intransferibilidad (HU-13): Si escanea un cliente (no staff), solo puede acreditar sus propios QRs
+        bool esStaff = _currentUserService.EstaEnRol("Administrador") ||
+                       _currentUserService.EstaEnRol("Recepcionista") ||
+                       _currentUserService.EstaEnRol("Profesional");
+        if (!esStaff && _currentUserService.UsuarioId.HasValue && _currentUserService.UsuarioId.Value != usuarioId)
+        {
+            throw new BusinessRuleException(
+                "Las estampitas son personales e intransferibles. Este código QR pertenece a otra cuenta de cliente.");
         }
 
         var usuario = await _unitOfWork.Usuarios.GetByIdAsync(usuarioId, cancellationToken);
@@ -164,6 +193,15 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
 
         _unitOfWork.Fidelizaciones.Update(fidelizacion);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await _auditoria.RegistrarEventoAsync(
+            "QR_ESTAMPITA_ACREDITADA",
+            "QrToken",
+            qrToken.QrTokenId.ToString(),
+            $"Estampita acreditada al cliente #{usuarioId} ({usuario.Nombre} {usuario.Apellido}) desde Pago #{qrToken.PagoId}. Progreso: {fidelizacion.EstampitasActuales}/10.",
+            _currentUserService.UsuarioId,
+            _currentUserService.Email,
+            cancellationToken);
 
         return new ResultadoEscaneoQrDto
         {
