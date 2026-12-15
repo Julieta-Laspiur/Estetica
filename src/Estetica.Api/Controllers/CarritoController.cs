@@ -349,6 +349,23 @@ public class CarritoController : ControllerBase
             producto.StockActual -= item.Cantidad;
             _unitOfWork.Productos.Update(producto);
 
+            // RF-07: Emitir alerta administrativa inmediata si el producto cae al umbral de stock mínimo
+            if (producto.StockActual <= producto.StockMinimo)
+            {
+                var admins = await _unitOfWork.Usuarios.GetByRolAsync(RolUsuario.Administrador, cancellationToken);
+                foreach (var admin in admins.Where(a => a.Activo))
+                {
+                    await _unitOfWork.Notificaciones.AddAsync(new Notificacion
+                    {
+                        UsuarioId = admin.UsuarioId,
+                        Mensaje = $"ALERTA DE INVENTARIO: El producto '{producto.Nombre}' alcanzó su umbral mínimo tras una venta (Stock actual: {producto.StockActual}, Mínimo: {producto.StockMinimo}).",
+                        Tipo = TipoNotificacion.AlertaStock,
+                        Leida = false,
+                        Fecha = DateTime.UtcNow
+                    }, cancellationToken);
+                }
+            }
+
             detallesDto.Add(new DetalleOrdenDto
             {
                 ProductoId = producto.ProductoId,
@@ -413,6 +430,55 @@ public class CarritoController : ControllerBase
     {
         var usuarioId = _currentUserService.UsuarioId ?? command.UsuarioId;
         var resultado = await _mediator.Send(command with { UsuarioId = usuarioId });
+        return Ok(resultado);
+    }
+
+    /// <summary>
+    /// Listar las órdenes de compra del cliente autenticado directamente desde PostgreSQL (anti-IDOR RNF-03).
+    /// </summary>
+    [HttpGet("mis-ordenes")]
+    public async Task<ActionResult<IReadOnlyList<OrdenCompraDto>>> GetMisOrdenes(CancellationToken cancellationToken)
+    {
+        var usuarioId = _currentUserService.UsuarioId;
+        if (!usuarioId.HasValue)
+        {
+            return Unauthorized(new { message = "Debés iniciar sesión para consultar tus pedidos." });
+        }
+
+        var ordenes = await _unitOfWork.OrdenesCompra.GetByUsuarioIdAsync(usuarioId.Value, cancellationToken);
+        var resultado = ordenes.Select(o =>
+        {
+            var ultimoPago = o.Pagos?.OrderByDescending(p => p.PagoId).FirstOrDefault();
+            var estadoPago = ultimoPago?.Estado ?? (
+                o.Estado == EstadoOrden.Pagada || o.Estado == EstadoOrden.EnPreparacion || o.Estado == EstadoOrden.Enviada || o.Estado == EstadoOrden.Entregada
+                    ? EstadoPago.Aprobado
+                    : (o.Estado == EstadoOrden.Cancelada ? EstadoPago.Rechazado : EstadoPago.Pendiente)
+            );
+
+            return new OrdenCompraDto
+            {
+                OrdenId = o.OrdenId,
+                UsuarioId = o.UsuarioId,
+                Fecha = o.Fecha,
+                Total = o.Total,
+                Estado = o.Estado,
+                MedioPago = ultimoPago != null ? ultimoPago.Proveedor.ToString() : "MercadoPago",
+                EstadoPago = estadoPago,
+                ReferenciaExterna = ultimoPago?.ReferenciaExterna ?? $"ORD-{o.OrdenId}",
+                FechaPago = ultimoPago?.FechaPago ?? (o.Estado != EstadoOrden.Pendiente ? o.Fecha : null),
+                Detalles = o.Detalles.Select(d => new DetalleOrdenDto
+                {
+                    DetalleId = d.DetalleId,
+                    ProductoId = d.ProductoId,
+                    NombreProducto = d.Producto?.Nombre ?? $"Producto #{d.ProductoId}",
+                    ImagenUrl = d.Producto?.ImagenUrl,
+                    Marca = d.Producto?.Marca,
+                    Cantidad = d.Cantidad,
+                    PrecioUnitario = d.PrecioUnitario
+                }).ToList()
+            };
+        }).ToList();
+
         return Ok(resultado);
     }
 

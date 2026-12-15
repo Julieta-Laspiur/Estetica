@@ -17,6 +17,7 @@ public class OrdenCompraRepository : Repository<OrdenCompra>, IOrdenCompraReposi
         return await _dbSet
             .AsNoTracking()
             .Include(o => o.Detalles).ThenInclude(d => d.Producto)
+            .Include(o => o.Pagos)
             .Where(o => o.UsuarioId == usuarioId)
             .OrderByDescending(o => o.Fecha)
             .ToListAsync(cancellationToken);
