@@ -5,5 +5,7 @@ namespace Estetica.Application.UseCases.FidelizacionHistorial.Commands.AcumularE
 
 public record AcumularEstampitasCommand(
     int UsuarioId,
-    int CantidadEstampitas = 1
+    int CantidadEstampitas = 1,
+    string? TipoTarjetaId = null,
+    string? Motivo = null
 ) : IRequest<FidelizacionDto>;

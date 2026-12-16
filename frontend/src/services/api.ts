@@ -639,15 +639,36 @@ export interface HistorialTratamientoDto {
   fecha: string;
 }
 
+export interface TarjetaHabilitadaDto {
+  tipoTarjetaId: string;
+  nombre: string;
+  categoria: string;
+  descripcion?: string;
+  estampitasRequeridas: number;
+  estampitasActuales: number;
+  totalCanjeadas: number;
+  recompensaTitulo: string;
+  tipoPremio: string;
+  valorPremio: number;
+  validezDias: number;
+  colorTema: string;
+  icono: string;
+  fechaHabilitacion: string;
+  habilitadaPor?: string;
+  ultimaAcreditacion?: string;
+}
+
 export interface TarjetaFidelizacionDto {
   fidelizacionId?: number;
   usuarioId: number;
   clienteNombre?: string;
+  tieneTarjetaHabilitada?: boolean;
   estampitasActuales: number;
   metaEstampitas?: number;
   estampitasParaPremio?: number;
   porcentajeProgreso?: number;
   ultimaActualizacion?: string;
+  tarjetasHabilitadas?: TarjetaHabilitadaDto[];
   cuponesDisponibles: CuponCanjeadoDto[] | number;
   historialTratamientos?: HistorialTratamientoDto[];
 }
@@ -730,11 +751,40 @@ export const fidelizacionApi = {
     });
   },
 
-  acumularEstampitas: (usuarioId: number, cantidadEstampitas: number, motivo?: string): Promise<any> => {
+  acumularEstampitas: (usuarioId: number, cantidadEstampitas: number, tipoTarjetaId?: string, motivo?: string): Promise<any> => {
     return request<any>('/fidelizacion/estampitas', {
       method: 'POST',
-      body: JSON.stringify({ usuarioId, cantidadEstampitas, motivo }),
+      body: JSON.stringify({ usuarioId, cantidadEstampitas, tipoTarjetaId, motivo }),
     });
+  },
+
+  habilitarTarjeta: (
+    usuarioId: number,
+    data: {
+      tipoTarjetaId: string;
+      nombre: string;
+      categoria: string;
+      descripcion?: string;
+      estampitasRequeridas: number;
+      recompensaTitulo: string;
+      tipoPremio: string;
+      valorPremio: number;
+      validezDias: number;
+      colorTema: string;
+      icono: string;
+    }
+  ): Promise<TarjetaFidelizacionDto> => {
+    return request<TarjetaFidelizacionDto>(`/fidelizacion/usuario/${usuarioId}/habilitar-tarjeta`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  deshabilitarTarjeta: (usuarioId: number, tipoTarjetaId: string): Promise<TarjetaFidelizacionDto> => {
+    return request<TarjetaFidelizacionDto>(
+      `/fidelizacion/usuario/${usuarioId}/tarjetas/${encodeURIComponent(tipoTarjetaId)}`,
+      { method: 'DELETE' }
+    );
   },
 };
 

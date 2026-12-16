@@ -78,8 +78,14 @@ export function ProgramaLealtad() {
 
   // Modal de Acreditación Manual Directa para un Cliente
   const [modalAcreditarManual, setModalAcreditarManual] = useState(false);
-  const [clienteSeleccionadoManual, setClienteSeleccionadoManual] = useState<UsuarioDetalleDto | null>(null);
+  const [clienteSeleccionadoManual, setClienteSeleccionadoManual] = useState<ClienteConTarjeta | null>(null);
   const [tipoTarjetaSeleccionadaManual, setTipoTarjetaSeleccionadaManual] = useState<string>('');
+
+  // Modal para Habilitar Tarjeta de Fidelidad a un Cliente (Control exclusivo Admin)
+  const [modalHabilitarTarjeta, setModalHabilitarTarjeta] = useState(false);
+  const [clienteParaHabilitar, setClienteParaHabilitar] = useState<ClienteConTarjeta | null>(null);
+  const [tipoTarjetaAHabilitar, setTipoTarjetaAHabilitar] = useState<string>('');
+  const [habilitandoTarjeta, setHabilitandoTarjeta] = useState(false);
 
   const solicitudesPendientes = solicitudes.filter(s => s.estado === 'pendiente');
   const solicitudesAcreditadas = solicitudes.filter(s => s.estado === 'acreditado');
@@ -135,33 +141,21 @@ export function ProgramaLealtad() {
         { usuarioId: 104, nombre: 'Sofía', apellido: 'Romero', email: 'sofia.romero@gmail.com', telefono: '+54 9 11 9988-7766', rol: 'Cliente' as const, fechaRegistro: '2026-04-05', activo: true, bloqueado: false, intentosFallidos: 0 },
       ]);
 
-      const tarjetasLocales = lealtadService.getTarjetas();
-
       const conTarjetas: ClienteConTarjeta[] = await Promise.all(
         clientes.map(async (u) => {
           try {
             const apiTarjeta = await fidelizacionApi.getTarjetaPorUsuario(u.usuarioId);
-            const local = tarjetasLocales[u.usuarioId];
-            if (local && local.estampitasActuales > (apiTarjeta?.estampitasActuales || 0)) {
-              return {
-                usuario: u,
-                tarjeta: {
-                  ...apiTarjeta,
-                  estampitasActuales: local.estampitasActuales,
-                }
-              };
-            }
             return { usuario: u, tarjeta: apiTarjeta };
           } catch {
-            const local = tarjetasLocales[u.usuarioId];
             return {
               usuario: u,
               tarjeta: {
-                fidelizacionId: u.usuarioId,
                 usuarioId: u.usuarioId,
-                estampitasActuales: local ? local.estampitasActuales : 3,
+                tieneTarjetaHabilitada: false,
+                estampitasActuales: 0,
                 estampitasParaPremio: 10,
-                cuponesDisponibles: local ? local.totalCanjeadas : 0,
+                tarjetasHabilitadas: [],
+                cuponesDisponibles: [],
               }
             };
           }
@@ -460,37 +454,97 @@ export function ProgramaLealtad() {
     setTiposTarjetas(lealtadService.getTiposTarjetas());
   };
 
-  // Abrir modal para acreditar manualmente a un cliente
-  const abrirModalAcreditarManual = (usuario: UsuarioDetalleDto) => {
-    setClienteSeleccionadoManual(usuario);
-    const activas = tiposTarjetas.filter(t => t.activa);
-    setTipoTarjetaSeleccionadaManual(activas[0]?.id || 'card-unas');
+  // Abrir modal para habilitar una tarjeta de fidelidad a un cliente (solo Admin)
+  const abrirModalHabilitarTarjeta = (cliente: ClienteConTarjeta) => {
+    setClienteParaHabilitar(cliente);
+    const yaHabilitadas = new Set((cliente.tarjeta?.tarjetasHabilitadas || []).map(t => t.tipoTarjetaId));
+    const disponibles = tiposTarjetas.filter(t => t.activa && !yaHabilitadas.has(t.id));
+    setTipoTarjetaAHabilitar(disponibles[0]?.id || '');
+    setModalHabilitarTarjeta(true);
+  };
+
+  const handleConfirmarHabilitarTarjeta = async () => {
+    if (!clienteParaHabilitar || !tipoTarjetaAHabilitar) return;
+    const tipo = tiposTarjetas.find(t => t.id === tipoTarjetaAHabilitar);
+    if (!tipo) return;
+
+    setHabilitandoTarjeta(true);
+    setQrError(null);
+    try {
+      await fidelizacionApi.habilitarTarjeta(clienteParaHabilitar.usuario.usuarioId, {
+        tipoTarjetaId: tipo.id,
+        nombre: tipo.nombre,
+        categoria: tipo.categoria,
+        descripcion: tipo.descripcion,
+        estampitasRequeridas: tipo.estampitasRequeridas,
+        recompensaTitulo: tipo.recompensaTitulo,
+        tipoPremio: tipo.tipoPremio,
+        valorPremio: tipo.valorPremio,
+        validezDias: tipo.validezDias,
+        colorTema: tipo.colorTema,
+        icono: tipo.icono,
+      });
+      setModalHabilitarTarjeta(false);
+      setFeedbackAcreditacion(
+        `¡Tarjeta "${tipo.nombre}" habilitada para ${clienteParaHabilitar.usuario.nombre} ${clienteParaHabilitar.usuario.apellido}!`
+      );
+      setTimeout(() => setFeedbackAcreditacion(null), 5000);
+      await cargarDatosLealtad();
+    } catch (err: any) {
+      setQrError(err?.message || 'No se pudo habilitar la tarjeta de fidelidad.');
+      setTimeout(() => setQrError(null), 5000);
+    } finally {
+      setHabilitandoTarjeta(false);
+    }
+  };
+
+  const handleDeshabilitarTarjetaCliente = async (usuario: UsuarioDetalleDto, tipoTarjetaId: string, nombreTarjeta: string) => {
+    if (!window.confirm(`¿Confirmás que querés deshabilitar la tarjeta "${nombreTarjeta}" de ${usuario.nombre} ${usuario.apellido}?`)) {
+      return;
+    }
+    try {
+      await fidelizacionApi.deshabilitarTarjeta(usuario.usuarioId, tipoTarjetaId);
+      setFeedbackAcreditacion(`Tarjeta "${nombreTarjeta}" deshabilitada para ${usuario.nombre} ${usuario.apellido}.`);
+      setTimeout(() => setFeedbackAcreditacion(null), 4000);
+      await cargarDatosLealtad();
+    } catch (err: any) {
+      setQrError(err?.message || 'No se pudo deshabilitar la tarjeta.');
+      setTimeout(() => setQrError(null), 5000);
+    }
+  };
+
+  // Abrir modal para acreditar manualmente a un cliente (solo sobre sus tarjetas ya habilitadas)
+  const abrirModalAcreditarManual = (cliente: ClienteConTarjeta) => {
+    const habilitadas = cliente.tarjeta?.tarjetasHabilitadas || [];
+    if (habilitadas.length === 0) {
+      abrirModalHabilitarTarjeta(cliente);
+      return;
+    }
+    setClienteSeleccionadoManual(cliente);
+    setTipoTarjetaSeleccionadaManual(habilitadas[0].tipoTarjetaId);
     setModalAcreditarManual(true);
   };
 
   const handleConfirmarAcreditacionManual = async () => {
     if (!clienteSeleccionadoManual || !tipoTarjetaSeleccionadaManual) return;
-    // Persistir también en PostgreSQL
     try {
       await fidelizacionApi.acumularEstampitas(
-        clienteSeleccionadoManual.usuarioId,
+        clienteSeleccionadoManual.usuario.usuarioId,
         1,
+        tipoTarjetaSeleccionadaManual,
         'Atención en Mostrador (Administración)'
       );
-    } catch (err) {
-      console.warn('No se pudo sincronizar estampita manual en servidor:', err);
+      const tarjetaNombre = clienteSeleccionadoManual.tarjeta?.tarjetasHabilitadas?.find(
+        t => t.tipoTarjetaId === tipoTarjetaSeleccionadaManual
+      )?.nombre || 'Tarjeta de Fidelidad';
+      setModalAcreditarManual(false);
+      setFeedbackAcreditacion(`¡Estampita sellada en "${tarjetaNombre}" para ${clienteSeleccionadoManual.usuario.nombre} ${clienteSeleccionadoManual.usuario.apellido}!`);
+      setTimeout(() => setFeedbackAcreditacion(null), 5000);
+      await cargarDatosLealtad();
+    } catch (err: any) {
+      setQrError(err?.message || 'No se pudo sellar la estampita en el servidor.');
+      setTimeout(() => setQrError(null), 5000);
     }
-    const res = lealtadService.acreditarEstampitaDirecta(
-      clienteSeleccionadoManual.usuarioId,
-      tipoTarjetaSeleccionadaManual,
-      'Atención en Mostrador',
-      'Recepción General',
-      'Administradora'
-    );
-    setModalAcreditarManual(false);
-    setFeedbackAcreditacion(res.mensaje);
-    setTimeout(() => setFeedbackAcreditacion(null), 5000);
-    cargarDatosLealtad();
   };
 
   // Helpers de color y borde fino para la tarjeta blanca
@@ -1112,73 +1166,118 @@ export function ProgramaLealtad() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {filteredClientes.map((c) => {
-                    const localData = lealtadService.getTarjetaCliente(c.usuario.usuarioId, `${c.usuario.nombre} ${c.usuario.apellido}`);
+                    const habilitadas = c.tarjeta?.tarjetasHabilitadas || [];
+                    const tieneHabilitadas = habilitadas.length > 0;
 
                     return (
                       <div
                         key={c.usuario.usuarioId}
                         className="bg-[#FAF8F5] border border-[#EDE8E1] rounded-3xl p-6 space-y-4"
                       >
-                        <div className="flex items-start justify-between gap-2 border-b border-[#EDE8E1] pb-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#EDE8E1] pb-3">
                           <div>
-                            <h4 className="font-extrabold text-base text-[#2A2825]">
-                              {c.usuario.nombre} {c.usuario.apellido}
-                            </h4>
+                            <div className="flex items-center gap-2">
+                              <h4 className="font-extrabold text-base text-[#2A2825]">
+                                {c.usuario.nombre} {c.usuario.apellido}
+                              </h4>
+                              {tieneHabilitadas ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  {habilitadas.length} habilitada{habilitadas.length === 1 ? '' : 's'}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-stone-100 text-[#8A7F74] border border-[#DDD5C8]">
+                                  Sin tarjeta habilitada
+                                </span>
+                              )}
+                            </div>
                             <p className="text-xs text-[#8A7F74]">{c.usuario.email}</p>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => abrirModalAcreditarManual(c.usuario)}
-                            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white rounded-xl text-xs font-bold transition-all shadow-2xs"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>Sellar Estampita</span>
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => abrirModalHabilitarTarjeta(c)}
+                              className="flex items-center gap-1 px-3 py-1.5 bg-[#3C3530] hover:bg-[#2A2825] text-white rounded-xl text-xs font-bold transition-all shadow-2xs"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Habilitar Tarjeta</span>
+                            </button>
+
+                            {tieneHabilitadas && (
+                              <button
+                                type="button"
+                                onClick={() => abrirModalAcreditarManual(c)}
+                                className="flex items-center gap-1 px-3 py-1.5 bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white rounded-xl text-xs font-bold transition-all shadow-2xs"
+                              >
+                                <Heart className="w-3.5 h-3.5" />
+                                <span>Sellar</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
 
-                        {/* Desglose por tipo de membresía activa */}
+                        {/* Tarjetas habilitadas por Administración para este cliente */}
                         <div className="space-y-3">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-[#8A7F74] block">
-                            Progreso en Tarjetas de Membresía:
+                            Tarjetas Habilitadas para este Cliente:
                           </span>
 
-                          <div className="space-y-2.5">
-                            {tiposTarjetas.filter(t => t.activa).map((tipo) => {
-                              const progreso = localData.progresosPorTipo?.[tipo.id];
-                              const estampitasActuales = progreso ? progreso.estampitasActuales : 0;
-                              const meta = tipo.estampitasRequeridas;
-                              const porcentaje = Math.min(100, Math.round((estampitasActuales / meta) * 100));
-                              const falta = Math.max(0, meta - estampitasActuales);
+                          {!tieneHabilitadas ? (
+                            <div className="p-4 bg-white border border-dashed border-[#DDD5C8] rounded-2xl text-center space-y-2">
+                              <p className="text-xs text-[#5A524A] font-semibold">
+                                Este cliente todavía no tiene tarjetas de estampitas habilitadas.
+                              </p>
+                              <p className="text-[11px] text-[#8A7F74]">
+                                Cuando utilice un servicio del centro, habilitale la tarjeta correspondiente con el botón "Habilitar Tarjeta".
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="space-y-2.5">
+                              {habilitadas.map((tarjetaHab) => {
+                                const estampitasActuales = tarjetaHab.estampitasActuales || 0;
+                                const meta = Math.max(1, tarjetaHab.estampitasRequeridas || 6);
+                                const porcentaje = Math.min(100, Math.round((estampitasActuales / meta) * 100));
+                                const falta = Math.max(0, meta - estampitasActuales);
 
-                              return (
-                                <div key={tipo.id} className="p-3 bg-white border border-[#EDE8E1] rounded-2xl space-y-2">
-                                  <div className="flex items-center justify-between text-xs">
-                                    <span className="font-bold text-[#2A2825] flex items-center gap-1.5">
-                                      <span>{tipo.icono}</span>
-                                      <span>{tipo.nombre}</span>
-                                    </span>
-                                    <span className="font-extrabold text-[#7A3B3B] font-mono">
-                                      {estampitasActuales} / {meta} sellos ({porcentaje}%)
-                                    </span>
-                                  </div>
+                                return (
+                                  <div key={tarjetaHab.tipoTarjetaId} className="p-3 bg-white border border-[#EDE8E1] rounded-2xl space-y-2">
+                                    <div className="flex items-center justify-between gap-2 text-xs">
+                                      <span className="font-bold text-[#2A2825] flex items-center gap-1.5">
+                                        <Heart className="w-3.5 h-3.5 text-red-500 fill-red-500 shrink-0" />
+                                        <span>{tarjetaHab.nombre}</span>
+                                      </span>
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-extrabold text-[#7A3B3B] font-mono">
+                                          {estampitasActuales} / {meta} sellos ({porcentaje}%)
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleDeshabilitarTarjetaCliente(c.usuario, tarjetaHab.tipoTarjetaId, tarjetaHab.nombre)}
+                                          className="p-1 rounded-lg text-[#8A7F74] hover:text-rose-700 hover:bg-rose-50 transition-colors"
+                                          title="Deshabilitar esta tarjeta del cliente"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </div>
 
-                                  {/* Barra de progreso */}
-                                  <div className="w-full bg-[#EDE8E1] h-2 rounded-full overflow-hidden">
-                                    <div
-                                      className="bg-[#7A3B3B] h-full transition-all duration-300"
-                                      style={{ width: `${porcentaje}%` }}
-                                    />
-                                  </div>
+                                    {/* Barra de progreso */}
+                                    <div className="w-full bg-[#EDE8E1] h-2 rounded-full overflow-hidden">
+                                      <div
+                                        className="bg-[#7A3B3B] h-full transition-all duration-300"
+                                        style={{ width: `${porcentaje}%` }}
+                                      />
+                                    </div>
 
-                                  <div className="flex items-center justify-between text-[10px] text-[#8A7F74]">
-                                    <span>Premio: <strong className="text-[#3C3530]">{tipo.recompensaTitulo}</strong></span>
-                                    <span>{falta === 0 ? '🎉 ¡Lista para canje!' : `Faltan ${falta} sellos`}</span>
+                                    <div className="flex items-center justify-between text-[10px] text-[#8A7F74]">
+                                      <span>Premio: <strong className="text-[#3C3530]">{tarjetaHab.recompensaTitulo}</strong></span>
+                                      <span>{falta === 0 ? '🎉 ¡Lista para canje!' : `Faltan ${falta} sellos`}</span>
+                                    </div>
                                   </div>
-                                </div>
-                              );
-                            })}
-                          </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -1639,6 +1738,101 @@ export function ProgramaLealtad() {
         </div>
       )}
 
+      {/* ── MODAL: HABILITAR TARJETA DE FIDELIDAD A UN CLIENTE ── */}
+      {modalHabilitarTarjeta && clienteParaHabilitar && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full border border-[#EDE8E1] shadow-2xl p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-[#EDE8E1] pb-3">
+              <h3 className="text-base font-extrabold text-[#2A2825] flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#7A3B3B]" />
+                <span>Habilitar Tarjeta de Fidelidad</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalHabilitarTarjeta(false)}
+                className="p-1.5 rounded-lg text-[#8A7F74] hover:bg-[#FAF8F5]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-[#FAF8F5] rounded-2xl border border-[#EDE8E1]">
+              <span className="text-[11px] text-[#8A7F74] block">Cliente:</span>
+              <p className="font-extrabold text-sm text-[#2A2825]">
+                {clienteParaHabilitar.usuario.nombre} {clienteParaHabilitar.usuario.apellido}
+              </p>
+              <p className="text-[11px] text-[#8A7F74]">{clienteParaHabilitar.usuario.email}</p>
+            </div>
+
+            {(() => {
+              const yaHabilitadas = new Set((clienteParaHabilitar.tarjeta?.tarjetasHabilitadas || []).map(t => t.tipoTarjetaId));
+              const disponibles = tiposTarjetas.filter(t => t.activa && !yaHabilitadas.has(t.id));
+
+              if (disponibles.length === 0) {
+                return (
+                  <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 text-center">
+                    Este cliente ya tiene habilitadas todas las tarjetas de membresía activas.
+                  </div>
+                );
+              }
+
+              return (
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-[#3C3530] uppercase tracking-wider block">
+                    Elegí la tarjeta de estampitas a habilitar:
+                  </label>
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {disponibles.map(tipo => {
+                      const esSeleccionada = tipoTarjetaAHabilitar === tipo.id;
+                      return (
+                        <button
+                          key={tipo.id}
+                          type="button"
+                          onClick={() => setTipoTarjetaAHabilitar(tipo.id)}
+                          className={`w-full p-3 rounded-2xl border text-left transition-all flex items-center justify-between ${
+                            esSeleccionada
+                              ? 'border-[#7A3B3B] bg-rose-50/50 ring-2 ring-[#7A3B3B]/30'
+                              : 'border-[#EDE8E1] bg-white hover:bg-[#FAF8F5]'
+                          }`}
+                        >
+                          <div>
+                            <p className="text-xs font-bold text-[#2A2825]">{tipo.nombre}</p>
+                            <p className="text-[11px] text-[#8A7F74]">
+                              Meta: {tipo.estampitasRequeridas} corazones · {tipo.recompensaTitulo}
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-extrabold text-[#7A3B3B] shrink-0 ml-2">
+                            {tipo.categoria}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EDE8E1]">
+              <button
+                type="button"
+                onClick={() => setModalHabilitarTarjeta(false)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-[#5A524A] hover:bg-[#FAF8F5]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={habilitandoTarjeta || !tipoTarjetaAHabilitar}
+                onClick={() => void handleConfirmarHabilitarTarjeta()}
+                className="px-5 py-2 bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs font-bold rounded-xl shadow-xs disabled:opacity-50"
+              >
+                {habilitandoTarjeta ? 'Habilitando...' : 'Confirmar y Habilitar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── MODAL: ACREDITAR ESTAMPITA DIRECTA A CLIENTE ── */}
       {modalAcreditarManual && clienteSeleccionadoManual && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
@@ -1659,25 +1853,23 @@ export function ProgramaLealtad() {
             <div className="p-3 bg-[#FAF8F5] rounded-2xl border border-[#EDE8E1]">
               <span className="text-[11px] text-[#8A7F74] block">Cliente:</span>
               <p className="font-extrabold text-sm text-[#2A2825]">
-                {clienteSeleccionadoManual.nombre} {clienteSeleccionadoManual.apellido}
+                {clienteSeleccionadoManual.usuario.nombre} {clienteSeleccionadoManual.usuario.apellido}
               </p>
             </div>
 
             <div className="space-y-2">
               <label className="text-xs font-bold text-[#3C3530] uppercase tracking-wider block">
-                Seleccioná a qué tarjeta de membresía sumará el sello:
+                Seleccioná en cuál de sus tarjetas habilitadas sumar el sello:
               </label>
               <div className="space-y-2">
-                {tiposTarjetas.filter(t => t.activa).map(tipo => {
-                  const local = lealtadService.getTarjetaCliente(clienteSeleccionadoManual.usuarioId);
-                  const progreso = local.progresosPorTipo?.[tipo.id]?.estampitasActuales || 0;
-                  const esSeleccionada = tipoTarjetaSeleccionadaManual === tipo.id;
+                {(clienteSeleccionadoManual.tarjeta?.tarjetasHabilitadas || []).map(tipo => {
+                  const esSeleccionada = tipoTarjetaSeleccionadaManual === tipo.tipoTarjetaId;
 
                   return (
                     <button
-                      key={tipo.id}
+                      key={tipo.tipoTarjetaId}
                       type="button"
-                      onClick={() => setTipoTarjetaSeleccionadaManual(tipo.id)}
+                      onClick={() => setTipoTarjetaSeleccionadaManual(tipo.tipoTarjetaId)}
                       className={`w-full p-3 rounded-2xl border text-left transition-all flex items-center justify-between ${
                         esSeleccionada
                           ? 'border-[#7A3B3B] bg-rose-50/50 ring-2 ring-[#7A3B3B]/30'
@@ -1685,11 +1877,11 @@ export function ProgramaLealtad() {
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
-                        <span className="text-xl">{tipo.icono}</span>
+                        <Heart className="w-4 h-4 text-red-500 fill-red-500 shrink-0" />
                         <div>
                           <p className="text-xs font-bold text-[#2A2825]">{tipo.nombre}</p>
                           <p className="text-[11px] text-[#8A7F74]">
-                            Progreso: {progreso} / {tipo.estampitasRequeridas} sellos
+                            Progreso: {tipo.estampitasActuales} / {tipo.estampitasRequeridas} sellos
                           </p>
                         </div>
                       </div>
@@ -1712,7 +1904,7 @@ export function ProgramaLealtad() {
               </button>
               <button
                 type="button"
-                onClick={handleConfirmarAcreditacionManual}
+                onClick={() => void handleConfirmarAcreditacionManual()}
                 className="px-5 py-2 bg-[#7A3B3B] hover:bg-[#5C2B2B] text-white text-xs font-bold rounded-xl shadow-xs"
               >
                 Confirmar y Sellar

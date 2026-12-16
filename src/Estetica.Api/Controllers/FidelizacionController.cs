@@ -27,17 +27,31 @@ public class FidelizacionController : ControllerBase
     private readonly ICurrentUserService _currentUserService;
     private readonly ApplicationDbContext _context;
     private readonly IQrCodeGeneratorService _qrCodeGeneratorService;
+    private readonly IAuditoriaService _auditoria;
 
     public FidelizacionController(
         IMediator mediator,
         ICurrentUserService currentUserService,
         ApplicationDbContext context,
-        IQrCodeGeneratorService qrCodeGeneratorService)
+        IQrCodeGeneratorService qrCodeGeneratorService,
+        IAuditoriaService auditoria)
     {
         _mediator = mediator;
         _currentUserService = currentUserService;
         _context = context;
         _qrCodeGeneratorService = qrCodeGeneratorService;
+        _auditoria = auditoria;
+    }
+
+    private async Task EnsureTarjetasColumnAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _context.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE \"Fidelizaciones\" ADD COLUMN IF NOT EXISTS \"TarjetasHabilitadasJson\" text NULL;",
+                cancellationToken);
+        }
+        catch { }
     }
 
     private string? ResolverFrontendOrigin()
@@ -79,6 +93,147 @@ public class FidelizacionController : ControllerBase
     {
         var tarjeta = await _mediator.Send(new GetMiTarjetaFidelizacionQuery(usuarioId));
         return Ok(tarjeta);
+    }
+
+    /// <summary>
+    /// Habilita explícitamente una tarjeta de estampitas/membresía para un cliente (Solo Administrador y Recepcionista).
+    /// Un cliente recién registrado no posee tarjetas hasta que la administración las habilite.
+    /// </summary>
+    [Authorize(Roles = "Administrador,Recepcionista")]
+    [HttpPost("usuario/{usuarioId:int}/habilitar-tarjeta")]
+    public async Task<ActionResult<TarjetaFidelizacionDto>> HabilitarTarjetaCliente(
+        int usuarioId,
+        [FromBody] HabilitarTarjetaClienteRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.TipoTarjetaId) || string.IsNullOrWhiteSpace(request.Nombre))
+        {
+            throw new BusinessRuleException("Debe indicar el tipo y nombre de la tarjeta de membresía a habilitar.");
+        }
+
+        await EnsureTarjetasColumnAsync(cancellationToken);
+
+        var usuario = await _context.Usuarios.FirstOrDefaultAsync(u => u.UsuarioId == usuarioId, cancellationToken);
+        if (usuario == null)
+        {
+            throw new NotFoundException("Usuario", usuarioId);
+        }
+
+        var fidelizacion = await _context.Fidelizaciones.FirstOrDefaultAsync(f => f.UsuarioId == usuarioId, cancellationToken);
+        var tarjetas = TarjetasHabilitadasHelper.Deserializar(fidelizacion?.TarjetasHabilitadasJson);
+
+        var tipoIdLimpio = request.TipoTarjetaId.Trim();
+        if (tarjetas.Any(t => t.TipoTarjetaId.Equals(tipoIdLimpio, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new BusinessRuleException($"La tarjeta '{request.Nombre}' ya se encuentra habilitada para {usuario.Nombre} {usuario.Apellido}.");
+        }
+
+        var nuevaTarjeta = new TarjetaHabilitadaDto
+        {
+            TipoTarjetaId = tipoIdLimpio,
+            Nombre = request.Nombre.Trim(),
+            Categoria = string.IsNullOrWhiteSpace(request.Categoria) ? "Todas" : request.Categoria.Trim(),
+            Descripcion = request.Descripcion?.Trim(),
+            EstampitasRequeridas = Math.Clamp(request.EstampitasRequeridas > 0 ? request.EstampitasRequeridas : 6, 3, 20),
+            EstampitasActuales = 0,
+            TotalCanjeadas = 0,
+            RecompensaTitulo = string.IsNullOrWhiteSpace(request.RecompensaTitulo) ? "Beneficio Exclusivo" : request.RecompensaTitulo.Trim(),
+            TipoPremio = string.IsNullOrWhiteSpace(request.TipoPremio) ? "porcentaje" : request.TipoPremio.Trim(),
+            ValorPremio = request.ValorPremio > 0 ? request.ValorPremio : 20,
+            ValidezDias = request.ValidezDias > 0 ? request.ValidezDias : 45,
+            ColorTema = string.IsNullOrWhiteSpace(request.ColorTema) ? "wine" : request.ColorTema.Trim(),
+            Icono = string.IsNullOrWhiteSpace(request.Icono) ? "sparkles" : request.Icono.Trim(),
+            FechaHabilitacion = DateTime.UtcNow,
+            HabilitadaPor = _currentUserService.Email ?? "Administrador"
+        };
+
+        tarjetas.Add(nuevaTarjeta);
+        var jsonActualizado = TarjetasHabilitadasHelper.Serializar(tarjetas);
+
+        if (fidelizacion == null)
+        {
+            fidelizacion = new Fidelizacion
+            {
+                UsuarioId = usuarioId,
+                EstampitasActuales = 0,
+                UltimaActualizacion = DateTime.UtcNow,
+                TarjetasHabilitadasJson = jsonActualizado
+            };
+            await _context.Fidelizaciones.AddAsync(fidelizacion, cancellationToken);
+        }
+        else
+        {
+            fidelizacion.TarjetasHabilitadasJson = jsonActualizado;
+            fidelizacion.UltimaActualizacion = DateTime.UtcNow;
+            _context.Fidelizaciones.Update(fidelizacion);
+        }
+
+        await _context.Notificaciones.AddAsync(new Notificacion
+        {
+            UsuarioId = usuarioId,
+            Mensaje = $"¡Administración habilitó tu tarjeta de fidelidad '{nuevaTarjeta.Nombre}'! Ya podés comenzar a acumular corazones ({nuevaTarjeta.EstampitasRequeridas} para tu premio).",
+            Tipo = TipoNotificacion.Promocion,
+            Leida = false,
+            Fecha = DateTime.UtcNow
+        }, cancellationToken);
+
+        await _context.SaveChangesAsync(cancellationToken);
+
+        await _auditoria.RegistrarEventoAsync(
+            "TARJETA_FIDELIDAD_HABILITADA",
+            "Fidelizacion",
+            usuarioId.ToString(),
+            $"Se habilitó la tarjeta '{nuevaTarjeta.Nombre}' ({nuevaTarjeta.TipoTarjetaId}) para {usuario.Nombre} {usuario.Apellido}.",
+            _currentUserService.UsuarioId,
+            _currentUserService.Email,
+            cancellationToken);
+
+        var resultado = await _mediator.Send(new GetMiTarjetaFidelizacionQuery(usuarioId), cancellationToken);
+        return Ok(resultado);
+    }
+
+    /// <summary>
+    /// Deshabilita o revoca una tarjeta de fidelidad previamente asignada a un cliente (Solo Administrador y Recepcionista).
+    /// </summary>
+    [Authorize(Roles = "Administrador,Recepcionista")]
+    [HttpDelete("usuario/{usuarioId:int}/tarjetas/{tipoTarjetaId}")]
+    public async Task<ActionResult<TarjetaFidelizacionDto>> DeshabilitarTarjetaCliente(
+        int usuarioId,
+        string tipoTarjetaId,
+        CancellationToken cancellationToken)
+    {
+        await EnsureTarjetasColumnAsync(cancellationToken);
+
+        var fidelizacion = await _context.Fidelizaciones.FirstOrDefaultAsync(f => f.UsuarioId == usuarioId, cancellationToken);
+        if (fidelizacion == null)
+        {
+            throw new NotFoundException("Fidelizacion", usuarioId);
+        }
+
+        var tarjetas = TarjetasHabilitadasHelper.Deserializar(fidelizacion.TarjetasHabilitadasJson);
+        var removidas = tarjetas.RemoveAll(t => t.TipoTarjetaId.Equals(tipoTarjetaId.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (removidas == 0)
+        {
+            throw new NotFoundException($"La tarjeta '{tipoTarjetaId}' no se encuentra habilitada para este cliente.");
+        }
+
+        fidelizacion.TarjetasHabilitadasJson = TarjetasHabilitadasHelper.Serializar(tarjetas);
+        fidelizacion.EstampitasActuales = tarjetas.Sum(t => t.EstampitasActuales);
+        fidelizacion.UltimaActualizacion = DateTime.UtcNow;
+        _context.Fidelizaciones.Update(fidelizacion);
+        await _context.SaveChangesAsync(cancellationToken);
+
+        await _auditoria.RegistrarEventoAsync(
+            "TARJETA_FIDELIDAD_DESHABILITADA",
+            "Fidelizacion",
+            usuarioId.ToString(),
+            $"Se deshabilitó la tarjeta '{tipoTarjetaId}' para el cliente #{usuarioId}.",
+            _currentUserService.UsuarioId,
+            _currentUserService.Email,
+            cancellationToken);
+
+        var resultado = await _mediator.Send(new GetMiTarjetaFidelizacionQuery(usuarioId), cancellationToken);
+        return Ok(resultado);
     }
 
     /// <summary>
@@ -344,3 +499,17 @@ public class FidelizacionController : ControllerBase
 }
 
 public record EscanearQrRequest(string Token);
+
+public record HabilitarTarjetaClienteRequest(
+    string TipoTarjetaId,
+    string Nombre,
+    string Categoria = "Todas",
+    string? Descripcion = null,
+    int EstampitasRequeridas = 6,
+    string RecompensaTitulo = "Beneficio Exclusivo",
+    string TipoPremio = "porcentaje",
+    decimal ValorPremio = 20,
+    int ValidezDias = 45,
+    string ColorTema = "wine",
+    string Icono = "sparkles"
+);

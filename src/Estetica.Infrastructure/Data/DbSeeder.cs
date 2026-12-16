@@ -28,6 +28,7 @@ public static class DbSeeder
                     "ALTER TABLE \"Servicios\" ADD COLUMN IF NOT EXISTS \"ImagenUrl\" text; " +
                     "ALTER TABLE \"Usuarios\" ADD COLUMN IF NOT EXISTS \"AceptoTerminos\" boolean NOT NULL DEFAULT false; " +
                     "ALTER TABLE \"Usuarios\" ADD COLUMN IF NOT EXISTS \"FechaAceptacionTerminos\" timestamp with time zone NULL; " +
+                    "ALTER TABLE \"Fidelizaciones\" ADD COLUMN IF NOT EXISTS \"TarjetasHabilitadasJson\" text NULL; " +
                     "CREATE TABLE IF NOT EXISTS \"ConfiguracionesSistema\" (" +
                     "\"ConfiguracionId\" integer PRIMARY KEY, " +
                     "\"DatosJson\" text NOT NULL, " +

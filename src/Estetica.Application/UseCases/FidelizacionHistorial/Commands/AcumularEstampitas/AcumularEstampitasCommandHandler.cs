@@ -30,34 +30,64 @@ public class AcumularEstampitasCommandHandler : IRequestHandler<AcumularEstampit
         }
 
         var fidelizacion = await _unitOfWork.Fidelizaciones.GetByUsuarioIdAsync(request.UsuarioId, cancellationToken);
+        var tarjetas = TarjetasHabilitadasHelper.Deserializar(fidelizacion?.TarjetasHabilitadasJson);
 
-        if (fidelizacion == null)
+        if (fidelizacion == null || tarjetas.Count == 0)
         {
-            fidelizacion = new Fidelizacion
+            throw new BusinessRuleException(
+                $"El cliente {usuario.Nombre} {usuario.Apellido} aún no tiene ninguna tarjeta de fidelidad habilitada. Habilitale primero una tarjeta desde el panel de Administración.");
+        }
+
+        var tarjetaDestino = TarjetasHabilitadasHelper.SeleccionarTarjetaDestino(tarjetas, request.TipoTarjetaId)!;
+        var meta = Math.Max(1, tarjetaDestino.EstampitasRequeridas);
+        tarjetaDestino.EstampitasActuales += request.CantidadEstampitas;
+        tarjetaDestino.UltimaAcreditacion = DateTime.UtcNow;
+
+        if (tarjetaDestino.EstampitasActuales >= meta)
+        {
+            tarjetaDestino.EstampitasActuales -= meta;
+            tarjetaDestino.TotalCanjeadas += 1;
+
+            var codigoCupon = $"PREMIO-{Guid.NewGuid().ToString()[..6].ToUpper()}";
+            var validezDias = tarjetaDestino.ValidezDias > 0 ? tarjetaDestino.ValidezDias : 30;
+            var descuentoValor = tarjetaDestino.TipoPremio == "servicio_gratis"
+                ? 100m
+                : (tarjetaDestino.ValorPremio > 0 ? tarjetaDestino.ValorPremio : 20m);
+
+            await _unitOfWork.Cupones.AddAsync(new Cupon
             {
                 UsuarioId = request.UsuarioId,
-                EstampitasActuales = request.CantidadEstampitas,
-                UltimaActualizacion = DateTime.UtcNow
-            };
-            await _unitOfWork.Fidelizaciones.AddAsync(fidelizacion, cancellationToken);
+                Codigo = codigoCupon,
+                Descuento = descuentoValor,
+                Estado = EstadoCupon.Activo,
+                FechaExpiracion = DateTime.UtcNow.AddDays(validezDias)
+            }, cancellationToken);
+
+            await _unitOfWork.Notificaciones.AddAsync(new Notificacion
+            {
+                UsuarioId = request.UsuarioId,
+                Mensaje = $"¡Completaste tu tarjeta '{tarjetaDestino.Nombre}'! Ganaste el cupón '{codigoCupon}' ({tarjetaDestino.RecompensaTitulo}).",
+                Tipo = TipoNotificacion.Promocion,
+                Leida = false,
+                Fecha = DateTime.UtcNow
+            }, cancellationToken);
         }
         else
         {
-            fidelizacion.EstampitasActuales += request.CantidadEstampitas;
-            fidelizacion.UltimaActualizacion = DateTime.UtcNow;
-            _unitOfWork.Fidelizaciones.Update(fidelizacion);
+            await _unitOfWork.Notificaciones.AddAsync(new Notificacion
+            {
+                UsuarioId = request.UsuarioId,
+                Mensaje = $"¡Sumaste {request.CantidadEstampitas} corazón(es) en '{tarjetaDestino.Nombre}'! Progreso: {tarjetaDestino.EstampitasActuales}/{meta}.",
+                Tipo = TipoNotificacion.Promocion,
+                Leida = false,
+                Fecha = DateTime.UtcNow
+            }, cancellationToken);
         }
 
-        // Notificación de beneficio al cliente
-        var notificacion = new Notificacion
-        {
-            UsuarioId = request.UsuarioId,
-            Mensaje = $"¡Sumaste {request.CantidadEstampitas} estampita(s)! Total acumulado: {fidelizacion.EstampitasActuales}.",
-            Tipo = TipoNotificacion.Promocion,
-            Leida = false,
-            Fecha = DateTime.UtcNow
-        };
-        await _unitOfWork.Notificaciones.AddAsync(notificacion, cancellationToken);
+        fidelizacion.TarjetasHabilitadasJson = TarjetasHabilitadasHelper.Serializar(tarjetas);
+        fidelizacion.EstampitasActuales = tarjetas.Sum(t => t.EstampitasActuales);
+        fidelizacion.UltimaActualizacion = DateTime.UtcNow;
+        _unitOfWork.Fidelizaciones.Update(fidelizacion);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 

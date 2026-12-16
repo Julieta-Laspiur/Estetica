@@ -33,14 +33,12 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
             throw new BusinessRuleException("El token del código QR no puede estar vacío.");
         }
 
-        // Extraer el token limpio incluso si la cámara leyó la URL completa (?qr_token=...)
         var tokenLimpio = _qrCodeGeneratorService.ExtraerTokenDeContenidoEscaneado(request.Token);
         if (string.IsNullOrWhiteSpace(tokenLimpio))
         {
             throw new BusinessRuleException("El código QR escaneado no contiene un token de fidelización válido.");
         }
 
-        // Verificar integridad criptográfica HMAC-SHA256 antes de consultar BD
         if (!_qrCodeGeneratorService.ValidarFirmaToken(tokenLimpio))
         {
             throw new BusinessRuleException("Firma criptográfica inválida. El código QR fue adulterado o no fue emitido por este centro estético.");
@@ -63,22 +61,21 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
                 $"El código QR ha expirado (ventana estricta de 5 minutos). Solicitá generar uno nuevo (expiró a las {qrToken.FechaExpiracion:HH:mm:ss} UTC).");
         }
 
-        // Validación Transaccional Unicista (proyecto.md): El QR debe estar ligado a un pago real y Aprobado
         if (qrToken.Pago == null || qrToken.Pago.Estado != EstadoPago.Aprobado)
         {
             throw new BusinessRuleException(
                 "No se puede acreditar la estampita porque el pago asociado a este código QR no se encuentra Aprobado.");
         }
 
-        // Determinar a qué usuario corresponde la estampita:
-        // Si el QR está asociado a un Pago de un Turno o una Orden, el beneficiario es SIEMPRE el cliente titular de esa operación (RN: personales e intransferibles)
         int usuarioId = 0;
+        string? servicioNombre = null;
         if (qrToken.Pago.TurnoId.HasValue)
         {
-            var turno = await _unitOfWork.Turnos.GetByIdAsync(qrToken.Pago.TurnoId.Value, cancellationToken);
+            var turno = await _unitOfWork.Turnos.GetWithDetailsAsync(qrToken.Pago.TurnoId.Value, cancellationToken);
             if (turno != null)
             {
                 usuarioId = turno.UsuarioId;
+                servicioNombre = turno.TurnoServicios.FirstOrDefault()?.Servicio?.Nombre;
             }
         }
         else if (qrToken.Pago.OrdenId.HasValue)
@@ -101,7 +98,6 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
                 "No se pudo determinar el cliente beneficiario para acreditar la estampita de fidelización.");
         }
 
-        // Anti-fraude / Intransferibilidad (HU-13): Si escanea un cliente (no staff), solo puede acreditar sus propios QRs
         bool esStaff = _currentUserService.EstaEnRol("Administrador") ||
                        _currentUserService.EstaEnRol("Recepcionista") ||
                        _currentUserService.EstaEnRol("Profesional");
@@ -117,43 +113,47 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
             throw new NotFoundException("Usuario", usuarioId);
         }
 
+        // Regla de negocio: El cliente debe tener al menos una tarjeta de fidelidad habilitada por el Administrador
+        var fidelizacion = await _unitOfWork.Fidelizaciones.GetByUsuarioIdAsync(usuarioId, cancellationToken);
+        var tarjetasHabilitadas = TarjetasHabilitadasHelper.Deserializar(fidelizacion?.TarjetasHabilitadasJson);
+
+        if (tarjetasHabilitadas.Count == 0)
+        {
+            throw new BusinessRuleException(
+                $"El cliente {usuario.Nombre} {usuario.Apellido} todavía no tiene una tarjeta de fidelidad habilitada. El administrador debe habilitarle primero su tarjeta desde Programa de Fidelización.");
+        }
+
         // Marcar el QR como usado (One-Time Token)
         qrToken.Usado = true;
         _unitOfWork.QrTokens.Update(qrToken);
 
-        // Obtener o inicializar la tarjeta de fidelización del cliente
-        var fidelizacion = await _unitOfWork.Fidelizaciones.GetByUsuarioIdAsync(usuarioId, cancellationToken);
-        if (fidelizacion == null)
-        {
-            fidelizacion = new Fidelizacion
-            {
-                UsuarioId = usuarioId,
-                EstampitasActuales = 0,
-                UltimaActualizacion = DateTime.UtcNow
-            };
-            await _unitOfWork.Fidelizaciones.AddAsync(fidelizacion, cancellationToken);
-        }
+        var tarjetaDestino = TarjetasHabilitadasHelper.SeleccionarTarjetaDestino(tarjetasHabilitadas, servicioNombre: servicioNombre)!;
+        var metaEstampitas = Math.Max(1, tarjetaDestino.EstampitasRequeridas);
 
-        fidelizacion.EstampitasActuales += 1;
-        fidelizacion.UltimaActualizacion = DateTime.UtcNow;
+        tarjetaDestino.EstampitasActuales += 1;
+        tarjetaDestino.UltimaAcreditacion = DateTime.UtcNow;
 
         bool cicloCompletado = false;
         CuponCanjeadoDto? cuponDto = null;
 
-        // Regla HU-13 y RF-11: Al alcanzar 10 estampitas, la tarjeta se reinicia a 0 y se genera un cupón automáticamente
-        if (fidelizacion.EstampitasActuales >= 10)
+        if (tarjetaDestino.EstampitasActuales >= metaEstampitas)
         {
             cicloCompletado = true;
-            fidelizacion.EstampitasActuales -= 10;
+            tarjetaDestino.EstampitasActuales -= metaEstampitas;
+            tarjetaDestino.TotalCanjeadas += 1;
 
             var codigoCupon = $"PREMIO-{Guid.NewGuid().ToString()[..6].ToUpper()}";
-            var fechaExpiracion = DateTime.UtcNow.AddDays(30);
+            var validezDias = tarjetaDestino.ValidezDias > 0 ? tarjetaDestino.ValidezDias : 30;
+            var fechaExpiracion = DateTime.UtcNow.AddDays(validezDias);
+            var descuentoValor = tarjetaDestino.TipoPremio == "servicio_gratis"
+                ? 100m
+                : (tarjetaDestino.ValorPremio > 0 ? tarjetaDestino.ValorPremio : 20m);
 
             var cupon = new Cupon
             {
                 UsuarioId = usuarioId,
                 Codigo = codigoCupon,
-                Descuento = 20, // 20% de descuento de recompensa por completar las 10 estampitas
+                Descuento = descuentoValor,
                 Estado = EstadoCupon.Activo,
                 FechaExpiracion = fechaExpiracion
             };
@@ -166,14 +166,14 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
                 Codigo = cupon.Codigo,
                 Descuento = cupon.Descuento,
                 FechaExpiracion = cupon.FechaExpiracion,
-                EstampitasRestantes = fidelizacion.EstampitasActuales,
-                Mensaje = $"¡Felicitaciones! Has completado tu cuponera de 10 estampitas. Se ha generado tu cupón '{codigoCupon}'."
+                EstampitasRestantes = tarjetaDestino.EstampitasActuales,
+                Mensaje = $"¡Felicitaciones! Completaste '{tarjetaDestino.Nombre}' ({metaEstampitas} estampitas). Cupón generado: '{codigoCupon}' ({tarjetaDestino.RecompensaTitulo})."
             };
 
             await _unitOfWork.Notificaciones.AddAsync(new Notificacion
             {
                 UsuarioId = usuarioId,
-                Mensaje = $"¡Completaste tu cuponera de 10 estampitas! Canje automático realizado: cupón '{codigoCupon}' del 20% listo para usar.",
+                Mensaje = $"¡Completaste tu tarjeta '{tarjetaDestino.Nombre}'! Se generó automáticamente tu cupón '{codigoCupon}' ({tarjetaDestino.RecompensaTitulo}).",
                 Tipo = TipoNotificacion.Promocion,
                 Leida = false,
                 Fecha = DateTime.UtcNow
@@ -184,12 +184,16 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
             await _unitOfWork.Notificaciones.AddAsync(new Notificacion
             {
                 UsuarioId = usuarioId,
-                Mensaje = $"¡Sumaste 1 estampita digital! Tu tarjeta virtual ahora tiene {fidelizacion.EstampitasActuales}/10 estampitas.",
+                Mensaje = $"¡Sumaste 1 corazón en '{tarjetaDestino.Nombre}'! Progreso actual: {tarjetaDestino.EstampitasActuales}/{metaEstampitas}.",
                 Tipo = TipoNotificacion.Promocion,
                 Leida = false,
                 Fecha = DateTime.UtcNow
             }, cancellationToken);
         }
+
+        fidelizacion!.TarjetasHabilitadasJson = TarjetasHabilitadasHelper.Serializar(tarjetasHabilitadas);
+        fidelizacion.EstampitasActuales = tarjetasHabilitadas.Sum(t => t.EstampitasActuales);
+        fidelizacion.UltimaActualizacion = DateTime.UtcNow;
 
         _unitOfWork.Fidelizaciones.Update(fidelizacion);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -198,7 +202,7 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
             "QR_ESTAMPITA_ACREDITADA",
             "QrToken",
             qrToken.QrTokenId.ToString(),
-            $"Estampita acreditada al cliente #{usuarioId} ({usuario.Nombre} {usuario.Apellido}) desde Pago #{qrToken.PagoId}. Progreso: {fidelizacion.EstampitasActuales}/10.",
+            $"Estampita acreditada al cliente #{usuarioId} ({usuario.Nombre} {usuario.Apellido}) en tarjeta '{tarjetaDestino.Nombre}' desde Pago #{qrToken.PagoId}. Progreso: {tarjetaDestino.EstampitasActuales}/{metaEstampitas}.",
             _currentUserService.UsuarioId,
             _currentUserService.Email,
             cancellationToken);
@@ -206,13 +210,13 @@ public class EscanearQrFidelizacionCommandHandler : IRequestHandler<EscanearQrFi
         return new ResultadoEscaneoQrDto
         {
             Exitoso = true,
-            ClienteNombre = $"{usuario.Nombre} {usuario.Apellido}",
-            EstampitasActuales = fidelizacion.EstampitasActuales,
+            ClienteNombre = $"{usuario.Nombre} {usuario.Apellido}".Trim(),
+            EstampitasActuales = tarjetaDestino.EstampitasActuales,
             CicloCompletado = cicloCompletado,
             CuponGenerado = cuponDto,
             Mensaje = cicloCompletado
-                ? $"¡Felicitaciones! {usuario.Nombre} {usuario.Apellido} completó 10 estampitas y ganó el cupón '{cuponDto?.Codigo}'. Tarjeta reiniciada a {fidelizacion.EstampitasActuales}/10."
-                : $"¡Estampita acreditada con éxito para {usuario.Nombre} {usuario.Apellido}! Progreso actual: {fidelizacion.EstampitasActuales}/10 estampitas."
+                ? $"¡Felicitaciones! {usuario.Nombre} {usuario.Apellido} completó '{tarjetaDestino.Nombre}' ({metaEstampitas}/{metaEstampitas}) y ganó el cupón '{cuponDto?.Codigo}'. Tarjeta reiniciada a {tarjetaDestino.EstampitasActuales}/{metaEstampitas}."
+                : $"¡Estampita acreditada en '{tarjetaDestino.Nombre}' para {usuario.Nombre} {usuario.Apellido}! Progreso actual: {tarjetaDestino.EstampitasActuales}/{metaEstampitas}."
         };
     }
 }

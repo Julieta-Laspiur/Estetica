@@ -36,14 +36,21 @@ public class GetMiTarjetaFidelizacionQueryHandler : IRequestHandler<GetMiTarjeta
         var cupones = await _unitOfWork.Cupones.GetActivosByUsuarioIdAsync(usuarioId, cancellationToken);
         var historiales = await _unitOfWork.HistorialesTratamiento.GetByUsuarioIdAsync(usuarioId, cancellationToken);
 
+        var tarjetasHabilitadas = TarjetasHabilitadasHelper.Deserializar(fidelizacion?.TarjetasHabilitadasJson);
+        var estampitasTotal = tarjetasHabilitadas.Count > 0
+            ? tarjetasHabilitadas.Sum(t => t.EstampitasActuales)
+            : (fidelizacion?.EstampitasActuales ?? 0);
+
         var cuponesDto = cupones.Select(c => new CuponCanjeadoDto
         {
             CuponId = c.CuponId,
             Codigo = c.Codigo,
             Descuento = c.Descuento,
             FechaExpiracion = c.FechaExpiracion,
-            EstampitasRestantes = fidelizacion?.EstampitasActuales ?? 0,
-            Mensaje = $"Cupón activo de descuento por ${c.Descuento:F2} (o {c.Descuento}%) válido hasta {c.FechaExpiracion:dd/MM/yyyy}."
+            EstampitasRestantes = estampitasTotal,
+            Mensaje = c.Descuento <= 100
+                ? $"Cupón activo de {c.Descuento:0.#}% OFF válido hasta {c.FechaExpiracion:dd/MM/yyyy}."
+                : $"Cupón activo de descuento por ${c.Descuento:F2} válido hasta {c.FechaExpiracion:dd/MM/yyyy}."
         }).ToList();
 
         var historialesDto = historiales.Select(h => new HistorialTratamientoDto
@@ -61,9 +68,11 @@ public class GetMiTarjetaFidelizacionQueryHandler : IRequestHandler<GetMiTarjeta
         return new TarjetaFidelizacionDto
         {
             UsuarioId = usuario.UsuarioId,
-            ClienteNombre = $"{usuario.Nombre} {usuario.Apellido}",
-            EstampitasActuales = fidelizacion?.EstampitasActuales ?? 0,
+            ClienteNombre = $"{usuario.Nombre} {usuario.Apellido}".Trim(),
+            TieneTarjetaHabilitada = tarjetasHabilitadas.Count > 0,
+            EstampitasActuales = estampitasTotal,
             UltimaActualizacion = fidelizacion?.UltimaActualizacion ?? DateTime.UtcNow,
+            TarjetasHabilitadas = tarjetasHabilitadas,
             CuponesDisponibles = cuponesDto,
             HistorialTratamientos = historialesDto
         };

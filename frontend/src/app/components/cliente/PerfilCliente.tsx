@@ -20,13 +20,12 @@ import {
   ShoppingBag,
   LogOut,
 } from 'lucide-react';
-import { turnosApi, type AuthUser } from '../../../services/api';
+import { fidelizacionApi, type AuthUser } from '../../../services/api';
 import {
   clientePerfilService,
   type PerfilClienteCompleto,
   TRATAMIENTOS_DISPONIBLES,
 } from '../../../services/clientePerfilService';
-import { lealtadService } from '../../../services/lealtadService';
 
 interface PerfilClienteProps {
   currentUser?: AuthUser | null;
@@ -53,17 +52,8 @@ export function PerfilCliente({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Obtener estadísticas reales de fidelidad del cliente según sus turnos
-  const [totalCorazones, setTotalCorazones] = useState<number>(() => {
-    const tarjeta = lealtadService.getTarjetaCliente(
-      perfil.usuarioId,
-      `${perfil.nombre} ${perfil.apellido}`.trim()
-    );
-    return Object.values(tarjeta.progresosPorTipo || {}).reduce(
-      (acc, p) => acc + (p.estampitasActuales || 0),
-      0
-    );
-  });
+  // Estadísticas reales de fidelidad (solo tarjetas habilitadas por la administración en PostgreSQL)
+  const [totalCorazones, setTotalCorazones] = useState<number>(0);
 
   useEffect(() => {
     let mounted = true;
@@ -72,32 +62,25 @@ export function PerfilCliente({
       return;
     }
 
-    const tarjetaLocal = lealtadService.getTarjetaCliente(
-      currentUser.usuarioId,
-      `${currentUser.nombre} ${currentUser.apellido || ''}`.trim()
-    );
-    const tiposActivos = lealtadService.getTiposTarjetas().filter(t => t.activa);
-
-    turnosApi.getMisTurnos()
-      .then(turnos => {
+    fidelizacionApi.getMiTarjeta()
+      .then(tarjeta => {
         if (!mounted) return;
-        const activas = lealtadService.calcularTarjetasActivasDesdeTurnos(turnos, tiposActivos, tarjetaLocal);
-        const total = activas.reduce((acc, item) => acc + item.estampitasActuales, 0);
+        const habilitadas = Array.isArray(tarjeta?.tarjetasHabilitadas) ? tarjeta.tarjetasHabilitadas : [];
+        if (habilitadas.length === 0) {
+          setTotalCorazones(0);
+          return;
+        }
+        const total = habilitadas.reduce((acc, item) => acc + (item.estampitasActuales || 0), 0);
         setTotalCorazones(total);
       })
       .catch(() => {
-        if (!mounted) return;
-        const localTotal = Object.values(tarjetaLocal.progresosPorTipo || {}).reduce(
-          (acc, p) => acc + (p.estampitasActuales || 0),
-          0
-        );
-        setTotalCorazones(localTotal);
+        if (mounted) setTotalCorazones(0);
       });
 
     return () => {
       mounted = false;
     };
-  }, [currentUser?.usuarioId, currentUser?.nombre, currentUser?.apellido]);
+  }, [currentUser?.usuarioId]);
 
   // Sincronizar si cambia currentUser
   useEffect(() => {

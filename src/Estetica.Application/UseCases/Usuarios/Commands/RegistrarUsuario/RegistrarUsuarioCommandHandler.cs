@@ -48,18 +48,9 @@ public class RegistrarUsuarioCommandHandler : IRequestHandler<RegistrarUsuarioCo
 
         await _unitOfWork.Usuarios.AddAsync(usuario, cancellationToken);
 
-        // Si es cliente, creamos automáticamente su registro de fidelización con 0 estampitas
-        if (request.Rol == RolUsuario.Cliente)
-        {
-            var fidelizacion = new Fidelizacion
-            {
-                Usuario = usuario,
-                EstampitasActuales = 0,
-                UltimaActualizacion = DateTime.UtcNow
-            };
-            await _unitOfWork.Fidelizaciones.AddAsync(fidelizacion, cancellationToken);
-        }
-        else if (request.Rol == RolUsuario.Profesional)
+        // Nota de negocio: Al registrarse, un cliente nuevo NO tiene tarjeta de fidelización asignada automáticamente.
+        // El Administrador debe habilitarle explícitamente su(s) tarjeta(s) de membresía cuando corresponda.
+        if (request.Rol == RolUsuario.Profesional)
         {
             var profesional = new Profesional
             {

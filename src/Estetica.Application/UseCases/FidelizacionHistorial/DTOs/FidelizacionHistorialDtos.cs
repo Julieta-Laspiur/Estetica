@@ -63,14 +63,36 @@ public class ResultadoEscaneoQrDto
     public CuponCanjeadoDto? CuponGenerado { get; set; }
 }
 
+public class TarjetaHabilitadaDto
+{
+    public string TipoTarjetaId { get; set; } = string.Empty;
+    public string Nombre { get; set; } = string.Empty;
+    public string Categoria { get; set; } = "Todas";
+    public string? Descripcion { get; set; }
+    public int EstampitasRequeridas { get; set; } = 10;
+    public int EstampitasActuales { get; set; }
+    public int TotalCanjeadas { get; set; }
+    public string RecompensaTitulo { get; set; } = "Cupón 20% OFF";
+    public string TipoPremio { get; set; } = "porcentaje";
+    public decimal ValorPremio { get; set; } = 20;
+    public int ValidezDias { get; set; } = 30;
+    public string ColorTema { get; set; } = "wine";
+    public string Icono { get; set; } = "sparkles";
+    public DateTime FechaHabilitacion { get; set; } = DateTime.UtcNow;
+    public string? HabilitadaPor { get; set; }
+    public DateTime? UltimaAcreditacion { get; set; }
+}
+
 public class TarjetaFidelizacionDto
 {
     public int UsuarioId { get; set; }
     public string ClienteNombre { get; set; } = string.Empty;
+    public bool TieneTarjetaHabilitada { get; set; }
     public int EstampitasActuales { get; set; }
     public int MetaEstampitas => 10;
     public double PorcentajeProgreso => Math.Clamp((EstampitasActuales / 10.0) * 100, 0, 100);
     public DateTime UltimaActualizacion { get; set; }
+    public IReadOnlyList<TarjetaHabilitadaDto> TarjetasHabilitadas { get; set; } = new List<TarjetaHabilitadaDto>();
     public IReadOnlyList<CuponCanjeadoDto> CuponesDisponibles { get; set; } = new List<CuponCanjeadoDto>();
     public IReadOnlyList<HistorialTratamientoDto> HistorialTratamientos { get; set; } = new List<HistorialTratamientoDto>();
 }

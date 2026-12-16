@@ -36,7 +36,8 @@ import {
   turnosApi,
   ordenesApi,
   chatIAApi,
-  type UsuarioDetalleDto
+  type UsuarioDetalleDto,
+  type TarjetaHabilitadaDto
 } from '../../services/api';
 
 export function Clientes() {
@@ -59,6 +60,7 @@ export function Clientes() {
   // Modal Fidelización / Estampitas
   const [selectedCliente, setSelectedCliente] = useState<UsuarioDetalleDto | null>(null);
   const [estampitasCliente, setEstampitasCliente] = useState<number | null>(null);
+  const [tarjetasHabilitadasCliente, setTarjetasHabilitadasCliente] = useState<TarjetaHabilitadaDto[]>([]);
   const [loadingEstampitas, setLoadingEstampitas] = useState(false);
 
   // Modal Resetear Contraseña
@@ -191,8 +193,10 @@ export function Clientes() {
     try {
       const tarjeta = await fidelizacionApi.getTarjetaPorUsuario(cliente.usuarioId);
       setEstampitasCliente(tarjeta?.estampitasActuales ?? 0);
+      setTarjetasHabilitadasCliente(Array.isArray(tarjeta?.tarjetasHabilitadas) ? tarjeta.tarjetasHabilitadas : []);
     } catch (err) {
       setEstampitasCliente(0);
+      setTarjetasHabilitadasCliente([]);
     } finally {
       setLoadingEstampitas(false);
     }
@@ -269,6 +273,7 @@ export function Clientes() {
 
       setComprasCliente(delClienteOrdenes);
       setEstampitasCliente(tarjeta?.estampitasActuales ?? 0);
+      setTarjetasHabilitadasCliente(Array.isArray(tarjeta?.tarjetasHabilitadas) ? tarjeta.tarjetasHabilitadas : []);
     } finally {
       setCargandoFicha(false);
     }
@@ -1223,21 +1228,39 @@ export function Clientes() {
 
               {!cargandoFicha && fichaTab === 'fidelizacion' && (
                 <div className="space-y-4">
-                  <div className="bg-[#FAF8F5] border border-[#EDE8E1] rounded-3xl p-5 text-center">
-                    <p className="text-xs text-[#8A7F74]">Cuponera de Estampitas Electrónicas</p>
-                    <p className="text-4xl font-extrabold text-[#7A3B3B] mt-1">{estampitasCliente ?? 0} / 10</p>
-                    <p className="text-xs text-[#8A7F74] mt-1">
-                      {10 - (estampitasCliente ?? 0) <= 0
-                        ? '¡Meta alcanzada! El cliente tiene una recompensa disponible.'
-                        : `Le faltan ${10 - (estampitasCliente ?? 0)} estampita(s) para su próximo beneficio.`}
-                    </p>
-                    <div className="w-full bg-[#EDE8E1] h-3 rounded-full overflow-hidden mt-3 max-w-md mx-auto">
-                      <div
-                        className="bg-[#7A3B3B] h-full transition-all duration-500 rounded-full"
-                        style={{ width: `${Math.min(((estampitasCliente ?? 0) / 10) * 100, 100)}%` }}
-                      />
+                  {tarjetasHabilitadasCliente.length === 0 ? (
+                    <div className="bg-[#FAF8F5] border border-dashed border-[#DDD5C8] rounded-3xl p-6 text-center space-y-2">
+                      <p className="text-sm font-bold text-[#2A2825]">Sin tarjetas de fidelidad habilitadas</p>
+                      <p className="text-xs text-[#8A7F74] max-w-md mx-auto">
+                        Este cliente aún no tiene ninguna tarjeta de estampitas asignada. Podés habilitarle una tarjeta desde el módulo <strong>Programa de Lealtad → Progreso por Cliente</strong>.
+                      </p>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {tarjetasHabilitadasCliente.map((th) => {
+                        const meta = Math.max(1, th.estampitasRequeridas || 6);
+                        const actual = th.estampitasActuales || 0;
+                        const pct = Math.min(100, Math.round((actual / meta) * 100));
+                        return (
+                          <div key={th.tipoTarjetaId} className="bg-[#FAF8F5] border border-[#EDE8E1] rounded-3xl p-5 text-center">
+                            <p className="text-xs font-bold text-[#2A2825]">{th.nombre}</p>
+                            <p className="text-3xl font-extrabold text-[#7A3B3B] mt-1">{actual} / {meta}</p>
+                            <p className="text-xs text-[#8A7F74] mt-1">
+                              {meta - actual <= 0
+                                ? `¡Meta alcanzada! Premio: ${th.recompensaTitulo}`
+                                : `Le faltan ${meta - actual} estampita(s) para: ${th.recompensaTitulo}`}
+                            </p>
+                            <div className="w-full bg-[#EDE8E1] h-2.5 rounded-full overflow-hidden mt-3 max-w-md mx-auto">
+                              <div
+                                className="bg-[#7A3B3B] h-full transition-all duration-500 rounded-full"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   <div className="p-4 bg-white border border-[#EDE8E1] rounded-2xl text-xs text-[#5A524A] space-y-2">
                     <h5 className="font-bold text-[#2A2825] flex items-center gap-1.5">
@@ -1245,7 +1268,7 @@ export function Clientes() {
                       <span>Beneficios y Cupones del Programa</span>
                     </h5>
                     <p className="text-[11px] text-[#8A7F74]">
-                      Al completar 10 sellos, el sistema genera automáticamente un cupón en la cuenta del cliente para aplicar en su siguiente turno o compra de tienda.
+                      Al completar los sellos requeridos de una tarjeta habilitada, el sistema genera automáticamente un cupón en la cuenta del cliente para aplicar en su siguiente compra o turno.
                     </p>
                   </div>
                 </div>

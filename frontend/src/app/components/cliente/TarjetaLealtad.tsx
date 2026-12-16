@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Gift, Award, Clock, CheckCircle2, Trophy, ShieldCheck, Layers, Heart, Sparkles, Calendar, Loader2, QrCode, RefreshCw, Camera, Upload, Copy, Check, AlertCircle, Tag } from 'lucide-react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
-import { turnosApi, fidelizacionApi, type AuthUser, type TurnoDto, type QrFidelizacionDto, type CuponCanjeadoDto, type ResultadoEscaneoQrDto } from '../../../services/api';
+import { turnosApi, fidelizacionApi, type AuthUser, type TurnoDto, type QrFidelizacionDto, type CuponCanjeadoDto, type ResultadoEscaneoQrDto, type TarjetaHabilitadaDto } from '../../../services/api';
 import {
   lealtadService,
   type TarjetaClienteLocal,
@@ -36,7 +36,8 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
   const [nuevaEstampitaCelebracion, setNuevaEstampitaCelebracion] = useState(false);
   const [mensajeCelebracion, setMensajeCelebracion] = useState<string | null>(null);
 
-  // Datos reales del backend (cupones ganados y estampitas oficiales)
+  // Datos reales del backend (tarjetas habilitadas por Admin, cupones ganados y estampitas oficiales)
+  const [tarjetasHabilitadas, setTarjetasHabilitadas] = useState<TarjetaHabilitadaDto[]>([]);
   const [cuponesReales, setCuponesReales] = useState<CuponCanjeadoDto[]>([]);
   const [estampitasBackend, setEstampitasBackend] = useState<number>(0);
   const [cuponCopiado, setCuponCopiado] = useState<string | null>(null);
@@ -55,6 +56,9 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
     if (!currentUser) {
       setTurnosUsuario([]);
       setQrsActivos([]);
+      setTarjetasHabilitadas([]);
+      setCuponesReales([]);
+      setEstampitasBackend(0);
       setCargandoTurnos(false);
       return;
     }
@@ -78,10 +82,21 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
       ]);
 
       if (tarjetaApiRes) {
-        setEstampitasBackend(tarjetaApiRes.estampitasActuales || 0);
+        const habilitadas = Array.isArray(tarjetaApiRes.tarjetasHabilitadas) ? tarjetaApiRes.tarjetasHabilitadas : [];
+        setTarjetasHabilitadas(habilitadas);
+        setEstampitasBackend(
+          habilitadas.length > 0
+            ? habilitadas.reduce((acc, t) => acc + (t.estampitasActuales || 0), 0)
+            : 0
+        );
         if (Array.isArray(tarjetaApiRes.cuponesDisponibles)) {
           setCuponesReales(tarjetaApiRes.cuponesDisponibles);
+        } else {
+          setCuponesReales([]);
         }
+      } else {
+        setTarjetasHabilitadas([]);
+        setEstampitasBackend(0);
       }
 
       const listaTurnos = Array.isArray(turnosRes) ? turnosRes : [];
@@ -342,14 +357,6 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
     });
   }, [qrsActivos, ahoraMs]);
 
-  const turnoIdsConQrPendiente = useMemo(() => {
-    const ids = new Set<number>();
-    for (const qr of qrsVigentes) {
-      if (qr.turnoId) ids.add(qr.turnoId);
-    }
-    return ids;
-  }, [qrsVigentes]);
-
   const formatCountdown = (fechaExpiracion: string) => {
     const diffSec = Math.max(0, Math.floor((new Date(fechaExpiracion).getTime() - ahoraMs) / 1000));
     const min = Math.floor(diffSec / 60);
@@ -357,16 +364,40 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
     return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
   };
 
-  // Calcular SOLO las tarjetas correspondientes a servicios en los que este usuario realmente tuvo o tiene turnos
+  // Mostrar EXCLUSIVAMENTE las tarjetas habilitadas explícitamente por el Administrador en PostgreSQL.
+  // Un usuario recién registrado no tiene tarjetas asignadas hasta que la administración las habilite.
   const tarjetasActivas = useMemo(() => {
-    if (!currentUser) return [];
-    return lealtadService.calcularTarjetasActivasDesdeTurnos(
-      turnosUsuario,
-      tiposTarjetas,
-      tarjetaCliente,
-      turnoIdsConQrPendiente
-    );
-  }, [currentUser, turnosUsuario, tiposTarjetas, tarjetaCliente, turnoIdsConQrPendiente]);
+    if (!currentUser || tarjetasHabilitadas.length === 0) return [];
+
+    return tarjetasHabilitadas.map(th => {
+      const tipoCatalogo = tiposTarjetas.find(t => t.id === th.tipoTarjetaId);
+      const tipo: TipoTarjetaMembresia = tipoCatalogo || {
+        id: th.tipoTarjetaId,
+        nombre: th.nombre,
+        categoria: (th.categoria as TipoTarjetaMembresia['categoria']) || 'Todas',
+        descripcion: th.descripcion || '',
+        estampitasRequeridas: th.estampitasRequeridas || 6,
+        recompensaTitulo: th.recompensaTitulo || 'Beneficio Exclusivo',
+        tipoPremio: (th.tipoPremio as TipoTarjetaMembresia['tipoPremio']) || 'porcentaje',
+        valorPremio: th.valorPremio || 20,
+        validezDias: th.validezDias || 45,
+        colorTema: (th.colorTema as ColorTemaTarjeta) || 'wine',
+        icono: th.icono || 'sparkles',
+        activa: true,
+        fechaCreacion: th.fechaHabilitacion,
+      };
+
+      return {
+        tipo,
+        estampitasActuales: th.estampitasActuales || 0,
+        turnosCompletados: th.estampitasActuales || 0,
+        turnosProgramados: 0,
+        totalCanjeadas: th.totalCanjeadas || 0,
+        serviciosUsados: [] as string[],
+        ultimaVisita: th.ultimaAcreditacion || th.fechaHabilitacion,
+      };
+    });
+  }, [currentUser, tarjetasHabilitadas, tiposTarjetas]);
 
   // Historial real de movimientos / premios del cliente (sin datos ficticios compartidos)
   const historialReal = useMemo(() => {
@@ -427,10 +458,9 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
     return items;
   }, [currentUser, tarjetaCliente.historial, turnosUsuario, tarjetasActivas]);
 
-  const totalEstampillas = Math.max(
-    estampitasBackend,
-    tarjetasActivas.reduce((acc, item) => acc + item.estampitasActuales, 0)
-  );
+  const totalEstampillas = tarjetasActivas.length > 0
+    ? Math.max(estampitasBackend, tarjetasActivas.reduce((acc, item) => acc + item.estampitasActuales, 0))
+    : 0;
   const recompensasDesbloqueadas = Math.max(
     cuponesReales.length,
     tarjetasActivas.reduce((acc, item) => acc + item.totalCanjeadas, 0)
@@ -829,21 +859,21 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="text-xl sm:text-2xl font-bold text-[#2A2825]">
-                Tus Tarjetas en Curso por Especialidad
+                Tus Tarjetas Habilitadas por el Centro
               </h2>
               <p className="text-xs text-[#8A7F74]">
-                Solo se activan las tarjetas de los servicios en los que reservaste o realizaste turnos
+                Solo se muestran las tarjetas de estampitas que la administración habilitó para tu cuenta
               </p>
             </div>
             <span className="text-xs text-[#7A3B3B] font-bold bg-[#FAF8F5] px-3 py-1.5 rounded-full border border-[#EDE8E1] self-start sm:self-auto">
-              Sellado automático en cada cita
+              Habilitadas por Administración
             </span>
           </div>
 
           {cargandoTurnos ? (
             <div className="bg-white rounded-3xl border border-[#EDE8E1] p-12 text-center shadow-xs">
               <Loader2 className="w-8 h-8 text-[#7A3B3B] animate-spin mx-auto mb-3" />
-              <p className="text-sm font-medium text-[#5A524A]">Cargando tus tarjetas y turnos registrados...</p>
+              <p className="text-sm font-medium text-[#5A524A]">Cargando tus tarjetas habilitadas...</p>
             </div>
           ) : !currentUser ? (
             <div className="bg-white rounded-3xl border border-[#EDE8E1] p-10 text-center shadow-xs space-y-4">
@@ -853,7 +883,7 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
               <div className="max-w-md mx-auto space-y-1.5">
                 <h3 className="text-lg font-bold text-[#2A2825]">Iniciá sesión para ver tus tarjetas</h3>
                 <p className="text-sm text-[#8A7F74]">
-                  Tus tarjetas de fidelidad se activan automáticamente según los turnos y servicios realizados con tu cuenta.
+                  Las tarjetas de fidelidad son habilitadas por la administración del centro cuando comenzás a realizar tus tratamientos.
                 </p>
               </div>
               {onNavigate && (
@@ -869,12 +899,12 @@ export function TarjetaLealtad({ currentUser, onNavigate }: TarjetaLealtadProps)
           ) : tarjetasActivas.length === 0 ? (
             <div className="bg-white rounded-3xl border border-[#EDE8E1] p-10 text-center shadow-xs space-y-4">
               <div className="w-16 h-16 rounded-full bg-[#FAF8F5] border border-[#EDE8E1] flex items-center justify-center mx-auto">
-                <Calendar className="w-8 h-8 text-[#7A3B3B]" />
+                <ShieldCheck className="w-8 h-8 text-[#7A3B3B]" />
               </div>
               <div className="max-w-md mx-auto space-y-1.5">
-                <h3 className="text-lg font-bold text-[#2A2825]">Todavía no tenés tarjetas activas</h3>
+                <h3 className="text-lg font-bold text-[#2A2825]">Todavía no tenés tarjetas habilitadas</h3>
                 <p className="text-sm text-[#8A7F74]">
-                  Cada tarjeta se desbloquea automáticamente al reservar o completar un turno en esa especialidad. ¡Agendá tu primer tratamiento para comenzar a sumar corazones!
+                  Al registrarte aún no tenés una tarjeta asignada. Cuando realices un servicio, el administrador del centro habilitará tu tarjeta de estampitas correspondiente para que comiences a acumular corazones.
                 </p>
               </div>
               {onNavigate && (
